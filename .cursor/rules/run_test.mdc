@@ -7,11 +7,11 @@ globs: *
 
 當使用者要求「執行測試」、「跑測試」或「驗證功能」時，請嚴格遵循以下步驟：
 
-1.  **執行指令**：在終端機執行 `npm test`。
-2.  **等待執行**：由於測試環境使用完整的 Puppeteer (包含下載好的 Chromium) 進行隔離執行，啟動與測試過程可能需要大約 30 到 45 秒。請耐心等待指令執行完畢，**切勿中斷**。
+1.  **執行指令**：在終端機執行 `npm test`。使用 headless shell，離線執行，不會搶走使用者的 focus，約 10 秒完成。
+2.  **會搶 focus 的測試**：`npm run test:extension`（真擴充功能）與 `npm run test:e2e`（真實網站）會開啟真 Chrome，**執行前須先詢問使用者**。
+    *   修改 `manifest.json` 或 `tests/headless/fakeChrome.js` 後、以及 release 前，應執行 `test:extension`。
+    *   懷疑網站改版時，執行 `test:e2e`。
 3.  **錯誤排解指南**：
-    *   若出現 timeout 或 class 比對失敗 (`Received: false`)，優先檢查目標網站 (Readmoo) 是否改版，導致 `sites.js` 的選擇器 (Selector) 失效。
-    *   注意：擴充功能的 DOM 變更操作具有 300ms 的 Debounce。測試腳本 (`content.test.js`) 預設已使用 `waitForFunction` 處理延遲，若依然抓不到，請使用瀏覽器工具檢查實際 DOM 結構。
-    *   確保測試用的資料載入正常。測試資料是透過 `chrome-extension://mmmgehlnhopcejokbbdjblejkkbbahek/management.html` 的上下文進行注入的。
-
-4.  **測試範圍**：包含 8 個核心網頁 E2E 案例 (`tests/content.test.js`) 與管理介面功能測試 (`tests/management.test.js`)。測試完成後請向使用者回報成功/失敗項目數量。
+    *   `test:e2e` 出現 timeout 或 class 比對失敗 (`Received: false`) 時，優先檢查目標網站是否改版，導致 `sites.js` 的選擇器 (Selector) 失效。
+    *   擴充功能的 DOM 變更操作具有 300ms 的 Debounce，測試須等待具體結果，不可立即斷言。
+4.  **回報**：測試完成後請向使用者回報成功/失敗項目數量。詳細架構見 `docs/Extension_Testing_Patterns.md`。

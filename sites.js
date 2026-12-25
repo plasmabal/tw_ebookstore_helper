@@ -181,11 +181,11 @@
           return {
             blocks: [
               {
-                selector: '.primary-left-container',
+                selector: '[data-testid="book-metadata-details"]',
                 elements: (b) => ({
                   publishers: [],
-                  authors: Array.from(b.querySelectorAll('.visible-contributors a.contributor-name')),
-                  title: b.querySelector('h1.title')
+                  authors: Array.from(b.querySelectorAll('a[href*="/author/"]')),
+                  title: b.querySelector('h1')
                 })
               }
             ]

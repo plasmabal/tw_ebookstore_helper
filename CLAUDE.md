@@ -9,7 +9,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 1. **核心開發規範**：`GEMINI.md` — DOM 解析策略、UI/UX 原則、Git 流程、XSS 防範要求。
 2. **功能規格**：`docs/FEATURES.md` — 每項功能的預期行為，**修改或重構前務必對照**，避免誤刪功能。**有功能新增、變更或移除時，必須同步更新此文件，確保內容隨時反映現實狀況。**
    **Commit 前亦須檢查 `CHANGES.md` 是否需要更新**，凡使用者可感知的功能異動（新增、變更、修正）都應記錄於 `[Upcoming Version]` 區段。
-3. **自動化測試知識庫**：`docs/Extension_Testing_Patterns.md` — Puppeteer + Jest E2E 測試策略。
+3. **自動化測試知識庫**：`docs/Extension_Testing_Patterns.md` — 測試的執行、撰寫方式與設計原因。**新增或修改測試前必讀**。
 4. **執行測試 (Skill)**：若需執行測試，請參考 `.cursor/rules/run_test.mdc`。
 5. **Code Review (Skill)**：使用 `/project-code-review` 指令審查目前 staged 變更，輸出繁體中文 markdown 報告（含安全性、正確性、Chrome Extension 特有問題）。
 6. **Commit (Skill)**：使用 `/project-commit` 指令取代手動 `git commit`。會自動依序確認 CHANGES.md（使用者可感知的變動）、docs/FEATURES.md（功能規格變動）、unit test 完整性，三項通過後才執行 commit。
@@ -18,17 +18,19 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ## 常用指令
 
 ```bash
-npm test                                        # 快速離線測試（fixture + 純函數，不需網路）
-npm run test:e2e                                # 真站 E2E 測試（需網路，按需手動跑）
+npm test                                        # 日常測試（離線、不搶 focus，約 10 秒）
+npm run test:extension                          # 真擴充功能 smoke test（離線，會搶 focus）
+npm run test:e2e                                # 真站 E2E 測試（需網路，會搶 focus，按需手動跑）
 npm run test:all                                # 執行全部測試
-npx jest --testPathPatterns="wishlist"          # 執行特定測試檔
-npx jest --testPathPatterns="wishlist" --no-coverage  # 執行但不產生 coverage 報告
+npm test -- --testPathPatterns=wishlist         # 只跑檔名符合的日常測試
 npm run build                                   # 打包 extension（產出 zip）
 ```
 
 **測試分流**：
-- `npm test`（`test:unit`）：`logic.test.js`、`wishlist.test.js`、`management.test.js` — 離線 fixture 測試，秒級完成，日常開發使用此指令。
-- `npm run test:e2e`：`content.test.js`、`books.test.js`（skip）、`kobo.test.js`、`readmoo_prices.test.js` — 需連線真實網站，慢且脆，按需手動執行。博客來測試因 Cloudflare WAF 全部 skip。
+- `npm test`：`logic.test.js` 與 `tests/headless/`，使用 headless shell 與模擬的 `chrome` API，日常開發使用此指令。
+- `npm run test:extension`：`tests/extension/`，只驗證 headless 測不到的項目（manifest 注入、isolated world、跨分頁同步、真實 storage 行為）。修改 `manifest.json` 或 `tests/headless/fakeChrome.js` 後、以及 release 前執行。
+- `npm run test:e2e`：`content.test.js`、`books.test.js`（skip）、`kobo.test.js`、`readmoo_prices.test.js`，需連線真實網站，慢且脆，用來偵測網站改版。博客來測試因 Cloudflare WAF 全部 skip，其標記邏輯改由 `tests/headless/blacklist.test.js` 驗證。
+- **`test:extension`、`test:e2e`、`test:all` 會搶走使用者的 focus，agent 執行前須先詢問。**
 
 ## 架構概覽
 
@@ -37,6 +39,7 @@ npm run build                                   # 打包 extension（產出 zip�
 ```
 manifest.json          # 宣告 content scripts、permissions、options page
 sites.js               # 各平台 site config（偵測、選擇器、getPriceInfo）→ 定義 window.TEH
+teh-sync.js            # content script 與 options page 共用的 sync 儲存邏輯
 content.js             # 主要 content script，注入所有 UI 功能
 management.js/html     # Options page（黑白名單 CRUD、Tag 管理、備份還原）
 popup.js/html          # 點擊 extension icon 的小視窗
@@ -50,14 +53,16 @@ popup.js/html          # 點擊 extension icon 的小視窗
 - `publisherBlacklist / authorBlacklist / publisherWhitelist / authorWhitelist`：`[{ name, note, tags[] }]`
 - `wishlistRemarks`：`{ bookId: string }`
 - `wishlistTags`：`{ bookId: string[] }`
+- `wishlistTagTemplates`：`string[]`
+- `wishlistRemovedAt`：`{ bookId: number }`，書籍離開待購清單的時間（ms），滿 30 天才清除其備註與標籤
 - `schemaVersion`：`"0.2.0"`
 - `localToSyncMigrated`（`chrome.storage.local`）：一次性遷移標記，標示該裝置已完成 local → sync 搬移
 
 ## 測試注意事項
 
-- Extension ID（hardcoded 於所有測試）：`mmmgehlnhopcejokbbdjblejkkbbahek`
-- Wishlist fixture 測試用 `page.evaluate(code)` 注入 content.js（繞過 MV3 CSP），**不可**改用 `page.addScriptTag({ path })`
-- 注入前需先設定 `window.TEH` mock，否則 content.js IIFE 會提早 return
+- Extension ID 依載入路徑而異，不可寫死；真擴充功能測試一律使用 `global.EXTENSION_ID`（由 `tests/setup.js` 動態取得）
+- Headless 測試用 `tests/headless/harness.js` 的 `openSite`／`openManagement` 開頁面，會執行真正的 `sites.js` 與 manifest 列出的所有 content scripts，**不要**另外複製一份 mock
+- 等待結果時用 `waitForSelector`、`waitUntil`、`waitForSync`，不要用固定秒數；只有驗證「某事不應發生」時才用 `settle()`
 
 ### Headless 模式調查結論（2026-06-13，Chrome 148 / Puppeteer 24.x / macOS）
 
@@ -69,4 +74,4 @@ popup.js/html          # 點擊 extension icon 的小視窗
 | `headless: 'shell'`（chrome-headless-shell） | 不搶焦點，但 `chrome.management` 不存在，無法載入 Extension，測試直接失敗 |
 | `headless: true` + `LSUIElement=true`（修改 Info.plist） | 瀏覽器無法啟動（launch error: Code null） |
 
-**結論**：目前在 macOS 開發機上，執行含 MV3 Extension 的 Puppeteer 測試必然會短暫佔用前景。`tests/setup.js` 維持 `headless: false`，這是已知限制，不需再嘗試改善。
+**結論**：在 macOS 上執行載入 MV3 Extension 的測試必然會短暫佔用前景，`tests/setup.js` 維持 `headless: false`。因此日常測試改用 `headless: 'shell'` 搭配模擬的 `chrome` API（不載入 Extension），只有 `test:extension` 與 `test:e2e` 會搶 focus。

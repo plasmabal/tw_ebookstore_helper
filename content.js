@@ -18,6 +18,47 @@ function TEH_promoteOrphanTags(removedTags, remainingTagsMap, templates) {
   };
 }
 
+const TEH_REMOVED_BOOK_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
+
+/**
+ * 依目前待購清單中的書籍，更新「離開清單」標記並清除逾期資料。
+ * 離開清單的書籍先記錄時間（wishlistRemovedAt），滿 30 天才刪除；期間重新出現即取消標記。
+ *
+ * @param {object} data       wishlistRemarks / wishlistTags / wishlistTagTemplates / wishlistRemovedAt
+ * @param {Set<string>} currentIds  目前在清單中的 bookId
+ * @param {number} now        目前時間（ms）
+ * @returns {object|null}     需要寫入的 key；無變動時為 null
+ */
+function TEH_reconcileRemovedBooks(data, currentIds, now) {
+  const remarks = { ...data.wishlistRemarks };
+  const tags = { ...data.wishlistTags };
+  const previous = data.wishlistRemovedAt || {};
+  const removedAt = {};
+  const expiredIds = [];
+
+  new Set([...Object.keys(remarks), ...Object.keys(tags)]).forEach(id => {
+    if (currentIds.has(id)) return;
+    const since = previous[id] ?? now;
+    if (now - since >= TEH_REMOVED_BOOK_RETENTION_MS) expiredIds.push(id);
+    else removedAt[id] = since;
+  });
+
+  const updates = {};
+  if (expiredIds.length) {
+    const expiredTags = expiredIds.flatMap(id => tags[id] || []);
+    expiredIds.forEach(id => { delete remarks[id]; delete tags[id]; });
+    updates.wishlistRemarks = remarks;
+    updates.wishlistTags = tags;
+    const promoted = TEH_promoteOrphanTags(expiredTags, tags, data.wishlistTagTemplates || []);
+    if (promoted.changed) updates.wishlistTagTemplates = promoted.templates;
+  }
+
+  const ids = Object.keys(removedAt);
+  const markersChanged = ids.length !== Object.keys(previous).length || ids.some(id => !(id in previous));
+  if (markersChanged) updates.wishlistRemovedAt = removedAt;
+  return Object.keys(updates).length ? updates : null;
+}
+
 function TEH_extractDirectText(el) {
   return Array.from(el.childNodes)
     .filter(n => n.nodeType === 3 /* TEXT_NODE */)
@@ -44,16 +85,17 @@ function TEH_computePriceOptions(price, isTokenApplicable) {
 }
 
 if (typeof module !== 'undefined') {
-  module.exports = { TEH_promoteOrphanTags, TEH_extractDirectText, TEH_computePriceOptions };
+  module.exports = { TEH_promoteOrphanTags, TEH_reconcileRemovedBooks, TEH_extractDirectText, TEH_computePriceOptions };
 }
 
 // 掛到 window.TEH.logic 讓其他模組以顯式命名空間取用（runtime 呼叫，載入順序無虞）
 if (typeof window !== 'undefined') {
   window.TEH = window.TEH || {};
   window.TEH.logic = {
-    promoteOrphanTags:   TEH_promoteOrphanTags,
-    extractDirectText:   TEH_extractDirectText,
-    computePriceOptions: TEH_computePriceOptions
+    promoteOrphanTags:     TEH_promoteOrphanTags,
+    reconcileRemovedBooks: TEH_reconcileRemovedBooks,
+    extractDirectText:     TEH_extractDirectText,
+    computePriceOptions:   TEH_computePriceOptions
   };
 }
 
@@ -76,8 +118,7 @@ if (typeof window !== 'undefined') (function() {
   window.TEH.storage.initStorage(run);
 
   window.addEventListener('hashchange', () => {
-    window.TEH.state.wishlistCleanupDone = false;
-    window.TEH.state.wishlistCleanupPendingIds = null;
+    window.TEH.wishlist.resetReconcile();
     window.TEH.state.activeTagFilters.clear();
     run();
   });

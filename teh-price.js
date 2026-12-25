@@ -1,16 +1,26 @@
 window.TEH = window.TEH || {};
 
 (function() {
+  const WIDGET_SELECTOR = '.teh-price-helper-container, .teh-best-price-hint';
+
   function injectPriceInfo(site) {
     try {
       if (!chrome.runtime?.id) return;
       if (typeof site.getPriceInfo !== 'function') return;
       const items = site.getPriceInfo(document);
-      if (!items || !items.length) return;
+      if (!items || !items.length) {
+        // 先前已注入，但頁面後來才顯示不適用（如獨家優惠說明較晚載入）
+        document.querySelectorAll(WIDGET_SELECTOR).forEach(el => el.remove());
+        return;
+      }
 
       items.forEach(info => {
         if (!info.container) return;
-        if (info.container.querySelector('.teh-price-helper-container, .teh-best-price-hint')) return;
+        // 價格與領書適用性未變就略過；有變（如領書按鈕較晚載入）則重建
+        const signature = `${info.price}|${info.isTokenApplicable}`;
+        const existing = info.container.querySelector(WIDGET_SELECTOR);
+        if (existing?.dataset.tehSignature === signature) return;
+        existing?.remove();
 
         const { options, bestOption } = window.TEH.logic.computePriceOptions(info.price, info.isTokenApplicable);
 
@@ -19,6 +29,7 @@ window.TEH = window.TEH || {};
           const hint = document.createElement('span');
           hint.className = 'teh-best-price-hint';
           hint.textContent = `↳ ${bestOption.display}`;
+          hint.dataset.tehSignature = signature;
           info.container.appendChild(hint);
           return;
         }
@@ -26,6 +37,7 @@ window.TEH = window.TEH || {};
         // 詳情頁：完整 dropdown widget
         const container = document.createElement('div');
         container.className = 'teh-price-helper-container';
+        container.dataset.tehSignature = signature;
 
         const button = document.createElement('button');
         button.className = 'teh-best-option-btn';

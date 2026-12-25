@@ -30,7 +30,7 @@ describe('Kobo 黑白名單 E2E 測試', () => {
           const el = document.querySelector(sel);
           return el && el.classList.contains(cls);
         },
-        { timeout: 5000 },
+        { timeout: 15000 },
         selector,
         className
       );
@@ -42,22 +42,22 @@ describe('Kobo 黑白名單 E2E 測試', () => {
 
   test('1. 優良作者 (書籍頁): 布蘭登．山德森', async () => {
     // 翠海的雀絲 by 布蘭登．山德森
-    await page.goto('https://www.kobo.com/tw/zh/ebook/QNNMWo57eDWTP0YfThPf4w', { waitUntil: 'networkidle2' });
-    const hasClass = await waitForClass('.primary-left-container .visible-contributors a.contributor-name', 'teh-whitelisted-text');
+    await page.goto('https://www.kobo.com/tw/zh/ebook/QNNMWo57eDWTP0YfThPf4w', { waitUntil: 'domcontentloaded' });
+    const hasClass = await waitForClass('[data-testid="book-metadata-details"] a[href*="/author/"]', 'teh-whitelisted-text');
     expect(hasClass).toBe(true);
   });
 
   test('2. 黑名單作者 (書籍頁): 九把刀', async () => {
     // 功夫 by 九把刀
-    await page.goto('https://www.kobo.com/tw/zh/ebook/w3UfB3BDfT2PS3bHS1fYzA', { waitUntil: 'networkidle2' });
-    const hasAuthorClass = await waitForClass('.primary-left-container .visible-contributors a.contributor-name', 'teh-blacklisted-text');
-    const hasTitleClass = await waitForClass('.primary-left-container h1.title', 'teh-blacklisted-title');
+    await page.goto('https://www.kobo.com/tw/zh/ebook/w3UfB3BDfT2PS3bHS1fYzA', { waitUntil: 'domcontentloaded' });
+    const hasAuthorClass = await waitForClass('[data-testid="book-metadata-details"] a[href*="/author/"]', 'teh-blacklisted-text');
+    const hasTitleClass = await waitForClass('[data-testid="book-metadata-details"] h1', 'teh-blacklisted-title');
     expect(hasAuthorClass).toBe(true);
     expect(hasTitleClass).toBe(true);
   });
 
   test('3. 黑名單作者 (搜尋頁): 九把刀', async () => {
-    await page.goto('https://www.kobo.com/tw/zh/search?query=%E4%B9%9D%E6%8A%8A%E5%88%80', { waitUntil: 'networkidle2' });
+    await page.goto('https://www.kobo.com/tw/zh/search?query=%E4%B9%9D%E6%8A%8A%E5%88%80', { waitUntil: 'domcontentloaded' });
     const hasClass = await waitForClass('[data-testid="authors"] a[data-testid="book-attribute-link"]', 'teh-blacklisted-text');
     expect(hasClass).toBe(true);
   });

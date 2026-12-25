@@ -13,8 +13,9 @@ window.TEH = window.TEH || {};
         chip:     'teh-tag-chip'
       },
       getSuggestions: (q, currentTags) => {
-        const { wishlistTagPool, wishlistTagTemplates } = state.cachedLists;
-        const allPoolTags = [...new Set([...wishlistTagPool, ...wishlistTagTemplates])];
+        const { wishlistTags, wishlistTagTemplates } = state.cachedLists;
+        const allPoolTags = [...new Set([...Object.values(wishlistTags).flat(), ...wishlistTagTemplates])]
+          .sort((a, b) => a.localeCompare(b, 'zh-TW'));
         return allPoolTags.filter(t => t.toLowerCase().includes(q) && !currentTags.includes(t));
       },
       placeholder: '新增標籤…',
@@ -208,82 +209,42 @@ window.TEH = window.TEH || {};
     emptyMsg.style.display = visibleCount === 0 ? 'block' : 'none';
   }
 
+  function getItemBookId(item) {
+    const m = item.querySelector('.item-cover-link')?.href.match(/\/book\/(\d+)/);
+    return m ? m[1] : null;
+  }
+
   function injectWishlistRemarks(refreshExisting = false) {
     if (!chrome.runtime?.id) return;
     if (window.location.hash !== '#wishlist') return;
 
     const items = document.querySelectorAll('li.cart-list-item');
-
-    // Auto-cleanup: remove stored data for books no longer in the wishlist (once per hash change).
-    // 防誤刪：需「連續兩輪」觀察到相同的 bookId 集合才執行，避免頁面尚未完整
-    // 渲染（lazy-load、慢網路撞上 debounce）時把仍存在書籍的備註刪光；
-    // 若一個 bookId 都抓不到（多半是站方改版），一律不清理。
-    if (items.length > 0 && !state.wishlistCleanupDone) {
-      const currentIds = new Set();
-      items.forEach(item => {
-        const coverLink = item.querySelector('.item-cover-link');
-        if (coverLink) {
-          const m = coverLink.href.match(/\/book\/(\d+)/);
-          if (m) currentIds.add(m[1]);
-        }
-      });
-      const prev = state.wishlistCleanupPendingIds;
-      const sameAsPrev = prev && prev.size === currentIds.size &&
-        [...currentIds].every(id => prev.has(id));
-
-      if (currentIds.size === 0) {
-        // 站方 DOM 可能改版，跳過清理（仍繼續注入 UI）
-      } else if (!sameAsPrev) {
-        state.wishlistCleanupPendingIds = currentIds;
-        // 保證即使頁面之後不再有 DOM 變動，也會有第二輪確認
-        setTimeout(() => injectWishlistRemarks(), 600);
-      } else {
-        state.wishlistCleanupDone = true;
-        state.wishlistCleanupPendingIds = null;
-        cleanupRemovedBooks(currentIds);
-      }
-    }
-
+    scheduleReconcile(items);
     injectWishlistUI(items, refreshExisting);
   }
 
-  function cleanupRemovedBooks(currentIds) {
-    const update = {};
-    let changed = false;
+  // 書單維持不變達此時間，才視為已載入完成
+  const RECONCILE_DELAY_MS = 2000;
+  let reconcileKey = null; // 已排程或已處理過的書單
+  let reconcileTimer = null;
 
-    const newRemarks = { ...state.cachedLists.wishlistRemarks };
-    Object.keys(newRemarks).forEach(id => {
-      if (!currentIds.has(id)) { delete newRemarks[id]; changed = true; }
-    });
-    if (changed) update.wishlistRemarks = newRemarks;
+  function resetReconcile() {
+    clearTimeout(reconcileTimer);
+    reconcileKey = null;
+  }
 
-    const newTags = { ...state.cachedLists.wishlistTags };
-    let tagsChanged = false;
-    const removedBookTags = [];
-    Object.keys(newTags).forEach(id => {
-      if (!currentIds.has(id)) {
-        (newTags[id] || []).forEach(t => removedBookTags.push(t));
-        delete newTags[id];
-        tagsChanged = true;
-      }
-    });
-    if (tagsChanged) { update.wishlistTags = newTags; changed = true; }
+  // 書單每次變動都重新計時；一個 bookId 都抓不到（多半是站方改版）則不處理。
+  function scheduleReconcile(items) {
+    const ids = [...items].map(getItemBookId).filter(Boolean);
+    if (ids.length === 0) { resetReconcile(); return; }
 
-    // Promote orphaned tags from removed books to wishlistTagTemplates
-    if (removedBookTags.length > 0) {
-      const result = window.TEH.logic.promoteOrphanTags(removedBookTags, newTags, state.cachedLists.wishlistTagTemplates);
-      if (result.changed) {
-        update.wishlistTagTemplates = result.templates;
-        state.cachedLists.wishlistTagTemplates = result.templates;
-        changed = true;
-      }
-    }
-
-    if (changed) {
-      chrome.storage.sync.set(update, () => {
-        if (chrome.runtime?.lastError) console.warn('[TEH] wishlist cleanup failed:', chrome.runtime.lastError);
-      });
-    }
+    const key = ids.sort().join();
+    if (key === reconcileKey) return;
+    resetReconcile();
+    reconcileKey = key;
+    reconcileTimer = setTimeout(
+      () => window.TEH.storage.reconcileRemovedBooks(new Set(ids)), RECONCILE_DELAY_MS
+    );
   }
 
   // Inject remark + tag UI into each wishlist item
@@ -300,12 +261,8 @@ window.TEH = window.TEH || {};
         return;
       }
 
-      const coverLink = item.querySelector('.item-cover-link');
-      if (!coverLink) return;
-
-      const m = coverLink.href.match(/\/book\/(\d+)/);
-      if (!m) return;
-      const bookId = m[1];
+      const bookId = getItemBookId(item);
+      if (!bookId) return;
       item.dataset.tehBookId = bookId;
 
       const detailContent = item.querySelector('.item-detail-content');
@@ -479,6 +436,7 @@ window.TEH = window.TEH || {};
   window.TEH.wishlist = {
     handleButton:     handleBookPageWishlistButton,
     inject:           injectWishlistRemarks,
-    injectDetailNote: injectBookDetailNote
+    injectDetailNote: injectBookDetailNote,
+    resetReconcile
   };
 })();

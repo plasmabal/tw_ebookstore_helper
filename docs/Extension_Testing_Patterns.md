@@ -1,16 +1,68 @@
 # 擴充功能自動化測試經驗與架構指南 (Testing Patterns)
 
-這份文件記錄了本專案導入 Puppeteer + Jest 自動化 E2E 測試時遇到的關鍵問題與解決架構，供未來維護或開發新功能時參考。
+這份文件說明本專案的測試怎麼跑、怎麼寫，以及採用目前做法的原因。只想跑或新增測試，看「快速開始」即可；§ 1 之後是背景知識與踩過的雷。
+
+## 快速開始
+
+### 執行
+
+平常只需要 `npm test`（離線、不搶 focus，約 10 秒）。其他指令與測試分組見 § 7。
+
+### 新增測試放哪裡
+
+| 要測的東西 | 位置 |
+|---|---|
+| 不碰 DOM 的計算 | `tests/logic.test.js` |
+| 書店頁面上的行為 | `tests/headless/`，用 `openSite` |
+| 設定頁的行為 | `tests/headless/`，用 `openManagement` |
+| 只有真擴充功能才有的行為 | `tests/extension/`（盡量少放，會搶 focus） |
+| 網站是否改版 | `tests/*.test.js`（e2e 組） |
+
+### 範例
+
+```js
+const { useBrowser, getSync } = require('./harness');
+
+const { openSite, openManagement } = useBrowser();
+
+test('書店頁面：黑名單作者會被標記', async () => {
+  const page = await openSite({
+    url: 'https://www.kobo.com/tw/zh/ebook/x',   // 決定 sites.js 套用哪個平台；不會真的連線
+    html: `<div data-testid="book-metadata-details">
+             <h1>書名</h1>
+             <a id="author" href="/tw/zh/author/x">某作者</a>
+           </div>`,                              // 較大的頁面改用 fixture: 'wishlist.html'
+    sync: { authorBlacklist: [{ name: '某作者', note: '', tags: [] }] }  // storage 初始資料
+  });
+  await page.waitForSelector('#author.teh-blacklisted-text', { timeout: 5000 });
+});
+
+test('設定頁：重複的名稱不會寫入', async () => {
+  const publisherBlacklist = [{ name: '某出版社', note: '', tags: [] }];
+  const page = await openManagement({ sync: { publisherBlacklist } });
+  await page.type('#pub-input', '某出版社');
+  await page.click('#add-pub');
+  expect((await getSync(page)).publisherBlacklist).toEqual(publisherBlacklist);
+});
+```
+
+### 確認測試真的有效
+
+測試通過不代表它有在檢查東西。本專案曾有測試在 `sites.js` 整個壞掉時仍全數通過。新增測試後：
+
+1. 暫時改壞它要保護的那行程式碼（例如把條件改成 `if (true)`）。
+2. 執行 `npm test`，確認新測試**失敗**，且失敗原因符合預期。
+3. 還原程式碼，確認測試恢復通過。
+
+修 bug 時順序相反：先寫出會失敗的測試，再修到通過。
 
 ## 1. 隔離環境：為何捨棄 puppeteer-core 改用 puppeteer？
 *   **問題背景**：最初嘗試使用 `puppeteer-core` 搭配本機 Mac Chrome 的執行檔路徑來跑測試。但在 macOS 上，若使用者原本就已經開啟了 Chrome，新啟動的 Puppeteer session 很容易被合併進既有的 Chrome 執行實例中，導致啟動參數 `--load-extension` 被系統忽略，擴充功能完全無法載入。
 *   **解決方案**：全面改用完整的 `puppeteer` 套件。它會在安裝時下載專屬的 Chromium 執行檔。測試時一律透過這個獨立的 Chromium 核心啟動，不僅能確保 100% 的隔離環境 (Isolated Context)，也不會受到使用者日常開啟的分頁與擴充功能干擾，徹底解決了擴充功能載入失敗的問題。
 
-## 2. 測試資料注入：固定 Extension ID 與無頭注入法
-*   **問題背景**：本專案為輕量化架構，沒有撰寫 Background Service Worker。這導致在測試環境下，Puppeteer 無法輕易地透過 `browser.targets()` 攔截到擴充功能的專屬執行緒，無法直接呼叫 `chrome.storage.local` 來注入測試用的黑白名單。
-*   **解決方案**：
-    1.  **固定 Extension ID**：在 `manifest.json` 中手動加入了一組固定的 `key` 值（此行為對發布至 Chrome Web Store 沒有影響，因商店會根據開發者憑證重新核發或認定）。這使得擴充功能的 ID 在任何本地測試環境下都固定為 `mmmgehlnhopcejokbbdjblejkkbbahek`。
-    2.  **特權上下文注入**：測試腳本 (`tests/setup.js` 等) 會透過 Puppeteer 直接導航至 `chrome-extension://mmmgehlnhopcejokbbdjblejkkbbahek/management.html`。在這個擴充功能專屬的頁面中，擁有完整的 Extension Context 權限，因此可以直接使用 `page.evaluate` 執行 `chrome.storage.local.set`，達成測試資料預載入。
+## 2. 真擴充功能的測試資料注入
+*   **問題背景**：本專案沒有 Background Service Worker，Puppeteer 無法透過 `browser.targets()` 取得擴充功能的執行環境，也就無法直接呼叫 `chrome.storage`。
+*   **解決方案**：導航至 `chrome-extension://${global.EXTENSION_ID}/management.html`，在這個擁有完整權限的頁面中用 `page.evaluate` 寫入 `chrome.storage.sync`（見 `tests/helpers.js` 的 `setStorage`）。Extension ID 由 `tests/setup.js` 動態取得，不可寫死（原因見 § 4）。
 
 ## 3. 新網站的 CSS Selector 必須實測，不可推測
 
@@ -99,3 +151,29 @@ describe('...', () => {
 *   **解決方案**：
     1.  **放棄即時檢查，改用等待機制**：捨棄原先的立刻斷言 (`checkClass`)，全面改用 `waitForClass` 函數。該函數底層封裝了 `page.waitForFunction`，配合 5 秒的超時設定，給予擴充功能足夠的反應時間。只要元素在時間內被掛上正確的 class 標籤（如 `.teh-blacklisted-title`），測試就會立刻通過。
     2.  **落實分層作用域原則**：斷言時使用的選擇器必須與 `sites.js` 中的邏輯完全一致。例如，針對書籍詳情頁的出版社判定，必須限定前綴如 `.book-detail-info a[href*="/publisher/"]`，以確保測試的精確性。
+
+---
+
+## 7. 測試分組與不搶 focus 的 headless 測試
+
+| 組別 | 指令 | 內容 | 搶 focus |
+|---|---|---|---|
+| `logic` | `npm test` | 純函數，不開瀏覽器 | 否 |
+| `headless` | `npm test` | `tests/headless/`，頁面行為 | 否 |
+| `extension` | `npm run test:extension` | `tests/extension/`，真擴充功能 smoke test | 是 |
+| `e2e` | `npm run test:e2e` | 真實網站，偵測網站改版 | 是 |
+
+`headless` 組使用 `chrome-headless-shell`，沒有視窗，但無法載入擴充功能，因此改用以下方式：
+
+- **模擬的 chrome API**（`tests/headless/fakeChrome.js`）：支援 callback／Promise、`lastError`、`onChanged` 與 sync 配額。`tests/storageContract.js` 是模擬與真 Chrome 共用的契約測試，用來確認兩邊行為一致。程式開始使用新的 `chrome` API 時，先在契約測試加上案例，再補進 `fakeChrome.js`，並執行 `npm run test:extension` 確認真 Chrome 也通過。
+- **攔截請求**：在 `https://readmoo.com/...`、`https://www.books.com.tw/...` 等網址上回傳 fixture，不會連網，因此可以執行真正的 `sites.js`，也不受 Cloudflare 影響。
+- **依 `manifest.json` 的順序載入 content scripts**（`tests/headless/harness.js`）。
+
+**限制**：
+- manifest 注入、content script 的 isolated world、真實的 storage 行為、跨分頁同步，須由 `extension` 組驗證。
+- fixture 不會隨網站改版更新，selector 是否仍有效須由 `e2e` 組或手動確認。
+
+**撰寫原則**：
+- 等待具體結果（`waitForSelector`、`waitUntil`、`waitForSync`），不用固定秒數；只有「某事不應發生」才用 `settle()`。
+- 斷言要限定範圍。不要對整頁 `page.content()` 用 `toContain`，隱藏區塊或靜態文字會讓測試永遠通過。
+- 新增測試後，依「快速開始」的步驟確認測試真的有效。

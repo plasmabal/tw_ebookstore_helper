@@ -5,15 +5,28 @@ const LIST_KEYS = window.TEH.LIST_KEYS;
 const SCHEMA_VERSIONS = ['0.1.0', '0.2.0'];
 const CURRENT_SCHEMA = '0.2.0';
 
-// 統一的 sync 寫入：失敗（如超過空間上限）時提示使用者，不再靜默吞掉
-function saveToSync(updates, onSuccess) {
-  chrome.storage.sync.set(updates, () => {
-    if (chrome.runtime?.lastError) {
-      alert(`❌ 儲存失敗：${chrome.runtime.lastError.message}`);
-      return;
-    }
-    if (onSuccess) onSuccess();
-  });
+// 統一的 sync 更新：每次都重新讀取最新資料再修改，避免用畫面上的舊資料覆蓋
+// 其他分頁或裝置的變更。buildUpdates 回傳要寫入的內容，回傳 null 代表不需寫入。
+// 失敗（如超過空間上限）時提示使用者。
+async function updateSync(keys, buildUpdates, onSuccess) {
+  let updates;
+  try {
+    updates = await window.TEH.withSyncLock(async () => {
+      const result = buildUpdates(await chrome.storage.sync.get(keys));
+      if (result) await chrome.storage.sync.set(result);
+      return result;
+    });
+  } catch (e) {
+    alert(`❌ 儲存失敗：${e.message}`);
+    return;
+  }
+  if (updates && onSuccess) onSuccess();
+}
+
+// 在最新清單中找出畫面上的條目：優先找內容完全相同的，其次找同名的；找不到回傳 -1
+function findItemIndex(list, item) {
+  const exact = list.findIndex(i => JSON.stringify(i) === JSON.stringify(item));
+  return exact !== -1 ? exact : list.findIndex(i => i.name === item.name);
 }
 
 // Shared tag pool - mutated in loadSettings(), read by createTagChipInput()
@@ -84,23 +97,6 @@ async function runMigrations() {
   await chrome.storage.sync.set({ schemaVersion: CURRENT_SCHEMA });
 }
 
-async function migrateLocalToSync() {
-  const check = await chrome.storage.local.get(['localToSyncMigrated']);
-  if (check.localToSyncMigrated) return;
-  const migrateKeys = window.TEH.MIGRATE_KEYS;
-  const localData = await chrome.storage.local.get(migrateKeys);
-  const data = {};
-  migrateKeys.forEach(k => { if (localData[k] !== undefined) data[k] = localData[k]; });
-  if (Object.keys(data).length) {
-    try {
-      await chrome.storage.sync.set(data);
-    } catch (e) {
-      console.warn('TEH: migration to sync failed', e);
-    }
-  }
-  await chrome.storage.local.set({ localToSyncMigrated: true });
-}
-
 // --- Settings Loading ---
 
 function loadSettings() {
@@ -129,6 +125,16 @@ function loadSettings() {
   });
 }
 
+// 編輯中不重繪，避免清掉使用者正在輸入的內容
+function refreshUnlessEditing() {
+  if (!document.querySelector('.item-edit-row')) loadSettings();
+}
+
+// 其他分頁或裝置變更名單時更新畫面
+chrome.storage.onChanged.addListener((changes, namespace) => {
+  if (namespace === 'sync' && LIST_KEYS.some(key => key in changes)) refreshUnlessEditing();
+});
+
 // --- Tag Chip Input Component ---
 
 function createTagChipInput(initialTags = []) {
@@ -154,14 +160,14 @@ function createTagChipInput(initialTags = []) {
 
 function renderList(container, items, storageKey) {
   container.innerHTML = '';
-  items.forEach((item, index) => {
+  items.forEach(item => {
     const li = document.createElement('li');
-    li.appendChild(buildDisplayRow(item, index, items, storageKey, li));
+    li.appendChild(buildDisplayRow(item, storageKey, li));
     container.appendChild(li);
   });
 }
 
-function buildDisplayRow(item, index, items, storageKey, li) {
+function buildDisplayRow(item, storageKey, li) {
   const row = document.createElement('div');
   row.className = 'item-display-row';
 
@@ -201,7 +207,7 @@ function buildDisplayRow(item, index, items, storageKey, li) {
   editBtn.textContent = '✏️';
   editBtn.addEventListener('click', () => {
     li.innerHTML = '';
-    li.appendChild(buildEditRow(item, index, items, storageKey, li));
+    li.appendChild(buildEditRow(item, storageKey, li));
   });
 
   const delBtn = document.createElement('button');
@@ -209,8 +215,11 @@ function buildDisplayRow(item, index, items, storageKey, li) {
   delBtn.title = '刪除';
   delBtn.textContent = '🗑️';
   delBtn.addEventListener('click', () => {
-    items.splice(index, 1);
-    saveToSync({ [storageKey]: items }, loadSettings);
+    updateSync([storageKey], (res) => {
+      const list = res[storageKey] || [];
+      const index = findItemIndex(list, item);
+      return index === -1 ? null : { [storageKey]: list.toSpliced(index, 1) };
+    }, loadSettings);
   });
 
   actionsDiv.appendChild(editBtn);
@@ -221,7 +230,7 @@ function buildDisplayRow(item, index, items, storageKey, li) {
   return row;
 }
 
-function buildEditRow(item, index, items, storageKey, li) {
+function buildEditRow(item, storageKey, li) {
   const row = document.createElement('div');
   row.className = 'item-edit-row';
 
@@ -248,8 +257,13 @@ function buildEditRow(item, index, items, storageKey, li) {
   saveBtn.addEventListener('click', () => {
     const newName = nameInput.value.trim();
     if (!newName) return;
-    items[index] = { name: newName, note: noteTextarea.value.trim(), tags: tagInput.getTags() };
-    saveToSync({ [storageKey]: items }, loadSettings);
+    const edited = { name: newName, note: noteTextarea.value.trim(), tags: tagInput.getTags() };
+    updateSync([storageKey], (res) => {
+      const list = res[storageKey] || [];
+      const index = findItemIndex(list, item);
+      // 條目已在別處刪除時重新加入，不丟棄使用者剛編輯的內容
+      return { [storageKey]: index === -1 ? [...list, edited] : list.with(index, edited) };
+    }, loadSettings);
   });
 
   const cancelBtn = document.createElement('button');
@@ -257,7 +271,8 @@ function buildEditRow(item, index, items, storageKey, li) {
   cancelBtn.textContent = '取消';
   cancelBtn.addEventListener('click', () => {
     li.innerHTML = '';
-    li.appendChild(buildDisplayRow(item, index, items, storageKey, li));
+    li.appendChild(buildDisplayRow(item, storageKey, li));
+    refreshUnlessEditing(); // 補上編輯期間略過的更新
   });
 
   actionsDiv.appendChild(saveBtn);
@@ -284,7 +299,12 @@ function setupSection(inputId, noteId, buttonId, storageKey) {
 
   const doAdd = () => addItem(input, note, tagInput, storageKey);
   // keydown + isComposing：避免中文輸入法 Enter 選字時提前送出
-  const onEnter = (e) => { if (e.key === 'Enter' && !e.isComposing) doAdd(); };
+  // Shift+Enter 保留給備註欄換行
+  const onEnter = (e) => {
+    if (e.key !== 'Enter' || e.shiftKey || e.isComposing) return;
+    e.preventDefault();
+    doAdd();
+  };
   button.addEventListener('click', doAdd);
   input.addEventListener('keydown', onEnter);
   note.addEventListener('keydown',  onEnter);
@@ -296,17 +316,15 @@ function addItem(input, note, tagInput, storageKey) {
   const tags    = tagInput.getTags();
   if (!name) return;
 
-  chrome.storage.sync.get([storageKey], (res) => {
+  updateSync([storageKey], (res) => {
     const list = res[storageKey] || [];
-    if (!list.some(i => i.name === name)) {
-      list.push({ name, note: noteVal, tags });
-      saveToSync({ [storageKey]: list }, () => {
-        input.value = '';
-        note.value  = '';
-        tagInput.reset();
-        loadSettings();
-      });
-    }
+    if (list.some(i => i.name === name)) return null;
+    return { [storageKey]: [...list, { name, note: noteVal, tags }] };
+  }, () => {
+    input.value = '';
+    note.value  = '';
+    tagInput.reset();
+    loadSettings();
   });
 }
 
@@ -322,7 +340,7 @@ function loadListTagManager() {
   if (!el) return;
 
   chrome.storage.sync.get(LIST_KEYS, (res) => {
-    const tagCounts = {};
+    const tagCounts = Object.create(null); // 避免與 constructor 等內建屬性同名
     LIST_KEYS.forEach(key => {
       (res[key] || []).forEach(item => {
         (item.tags || []).forEach(tag => {
@@ -339,7 +357,7 @@ function loadWishlistTagManager() {
   if (!el) return;
 
   chrome.storage.sync.get(['wishlistTags', 'wishlistTagTemplates'], (res) => {
-    const tagCounts = {};
+    const tagCounts = Object.create(null); // 避免與 constructor 等內建屬性同名
     Object.values(res.wishlistTags || {}).forEach(tags => {
       (tags || []).forEach(tag => {
         tagCounts[tag] = (tagCounts[tag] || 0) + 1;
@@ -506,7 +524,7 @@ function startInlineRename(li, oldTag, nameSpan, renameBtn, deleteBtn, onRename)
 }
 
 function renameListTag(oldTag, newTag) {
-  chrome.storage.sync.get(LIST_KEYS, (res) => {
+  updateSync(LIST_KEYS, (res) => {
     const updates = {};
     LIST_KEYS.forEach(key => {
       updates[key] = (res[key] || []).map(item => ({
@@ -514,15 +532,15 @@ function renameListTag(oldTag, newTag) {
         tags: [...new Set((item.tags || []).map(t => t === oldTag ? newTag : t))]
       }));
     });
-    saveToSync(updates, () => {
-      loadSettings();
-      loadListTagManager();
-    });
+    return updates;
+  }, () => {
+    loadSettings();
+    loadListTagManager();
   });
 }
 
 function deleteListTag(tag) {
-  chrome.storage.sync.get(LIST_KEYS, (res) => {
+  updateSync(LIST_KEYS, (res) => {
     const updates = {};
     LIST_KEYS.forEach(key => {
       updates[key] = (res[key] || []).map(item => ({
@@ -530,15 +548,15 @@ function deleteListTag(tag) {
         tags: (item.tags || []).filter(t => t !== tag)
       }));
     });
-    saveToSync(updates, () => {
-      loadSettings();
-      loadListTagManager();
-    });
+    return updates;
+  }, () => {
+    loadSettings();
+    loadListTagManager();
   });
 }
 
 function renameWishlistTag(oldTag, newTag) {
-  chrome.storage.sync.get(['wishlistTags', 'wishlistTagTemplates'], (res) => {
+  updateSync(['wishlistTags', 'wishlistTagTemplates'], (res) => {
     const updatedTags = {};
     Object.entries(res.wishlistTags || {}).forEach(([bookId, tags]) => {
       updatedTags[bookId] = [...new Set((tags || []).map(t => t === oldTag ? newTag : t))];
@@ -546,20 +564,20 @@ function renameWishlistTag(oldTag, newTag) {
     const updatedTemplates = [...new Set(
       (res.wishlistTagTemplates || []).map(t => t === oldTag ? newTag : t)
     )];
-    saveToSync({ wishlistTags: updatedTags, wishlistTagTemplates: updatedTemplates }, loadWishlistTagManager);
-  });
+    return { wishlistTags: updatedTags, wishlistTagTemplates: updatedTemplates };
+  }, loadWishlistTagManager);
 }
 
 function deleteWishlistTag(tag) {
-  chrome.storage.sync.get(['wishlistTags', 'wishlistTagTemplates'], (res) => {
+  updateSync(['wishlistTags', 'wishlistTagTemplates'], (res) => {
     const updatedTags = {};
     Object.entries(res.wishlistTags || {}).forEach(([bookId, tags]) => {
       const filtered = (tags || []).filter(t => t !== tag);
       if (filtered.length) updatedTags[bookId] = filtered;
     });
     const updatedTemplates = (res.wishlistTagTemplates || []).filter(t => t !== tag);
-    saveToSync({ wishlistTags: updatedTags, wishlistTagTemplates: updatedTemplates }, loadWishlistTagManager);
-  });
+    return { wishlistTags: updatedTags, wishlistTagTemplates: updatedTemplates };
+  }, loadWishlistTagManager);
 }
 
 // --- Readmoo Reader Settings ---
@@ -594,8 +612,10 @@ function exportData() {
     const blob = new Blob([JSON.stringify(exportObj, null, 2)], { type: 'application/json' });
     const url  = URL.createObjectURL(blob);
     const date = new Date();
-    const dateStr = date.toISOString().slice(0, 10).replace(/-/g, '');
-    const timeStr = date.toTimeString().slice(0, 5).replace(/:/g, '');
+    // 日期與時間都用本地時區
+    const pad = (n) => String(n).padStart(2, '0');
+    const dateStr = `${date.getFullYear()}${pad(date.getMonth() + 1)}${pad(date.getDate())}`;
+    const timeStr = `${pad(date.getHours())}${pad(date.getMinutes())}`;
 
     const a = document.createElement('a');
     a.href     = url;
@@ -669,9 +689,14 @@ function handleImport(file) {
         const keysToRestore = [...LIST_KEYS, 'wishlistRemarks', 'wishlistTags', 'wishlistTagTemplates'];
         const safeData = {};
         keysToRestore.forEach(k => { if (k in data) safeData[k] = data[k]; });
+        // 清除「離開清單」標記，避免剛還原的備註沿用舊時間而立即到期
+        safeData.wishlistRemovedAt = {};
         chrome.storage.sync.set(safeData, () => {
           if (chrome.runtime?.lastError) {
-            alert('❌ 錯誤：資料量超過同步儲存空間限制（100 KB），無法還原。請減少清單條目後再試。');
+            const { message } = chrome.runtime.lastError;
+            alert(/quota/i.test(message)
+              ? '❌ 錯誤：資料量超過同步儲存空間限制（每份名單、全部備註、全部標籤各 8 KB，總計 100 KB），無法還原。請減少內容後再試。'
+              : `❌ 錯誤：無法還原（${message}）。`);
             return;
           }
           // Remove schemaVersion so migrations re-run on imported data
@@ -730,4 +755,12 @@ dropZone.addEventListener('drop', (e) => {
 
 // --- Init ---
 
-migrateLocalToSync().then(runMigrations).then(loadSettings);
+async function init() {
+  const pending = await window.TEH.migrateLocalToSync();
+  // 搬移未完成時先不做 schema 遷移：它會寫入空的 wishlistTags，使下次重試誤判 sync 已有資料
+  if (Object.keys(pending).length === 0) await runMigrations();
+}
+
+init()
+  .catch(e => console.warn('TEH: init failed', e))
+  .then(loadSettings);

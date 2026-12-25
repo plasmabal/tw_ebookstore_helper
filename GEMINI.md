@@ -51,4 +51,4 @@
 *   **發布作業**：正式 Release 時，將 `[Upcoming Version]` 替換為對應的版號，並在其上方補上新的空白 `## [Upcoming Version]` 區塊（含 Added / Changed / Fixed 三個子節）。
 
 ---
-> **💡 自動化測試知識庫**：關於本專案的 E2E 測試架構，請參閱 [docs/Extension_Testing_Patterns.md](docs/Extension_Testing_Patterns.md)。
+> **💡 自動化測試知識庫**：關於測試的執行、撰寫方式與架構，請參閱 [docs/Extension_Testing_Patterns.md](docs/Extension_Testing_Patterns.md)。

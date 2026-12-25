@@ -7,25 +7,28 @@ window.TEH.state = {
     wishlistRemarks: {},
     wishlistTags: {},
     wishlistTagPool: [],
-    wishlistTagTemplates: []
+    wishlistTagTemplates: [],
+    wishlistRemovedAt: {}
   },
   activeTagFilters: new Set(),
-  wishlistCleanupDone: false,
-  wishlistCleanupPendingIds: null,
   wishlistEmptyMsg: null
 };
 
 (function() {
   // key 清單定義於 teh-constants.js（單一來源）
   const SYNC_KEYS = window.TEH.SYNC_KEYS;
-  const MIGRATE_KEYS = window.TEH.MIGRATE_KEYS;
+  const WISHLIST_KEYS = ['wishlistRemarks', 'wishlistTags', 'wishlistTagTemplates', 'wishlistRemovedAt'];
 
   const state = window.TEH.state;
   const cachedLists = state.cachedLists;
 
-  function rebuildTagPool(tagsMap) {
+  // 篩選列使用的標籤；不含已離開清單、僅暫時保留資料的書籍
+  function rebuildTagPool() {
     const pool = new Set();
-    Object.values(tagsMap).forEach(tags => (tags || []).forEach(t => pool.add(t)));
+    Object.entries(cachedLists.wishlistTags).forEach(([bookId, tags]) => {
+      if (bookId in cachedLists.wishlistRemovedAt) return;
+      (tags || []).forEach(t => pool.add(t));
+    });
     cachedLists.wishlistTagPool = [...pool].sort((a, b) => a.localeCompare(b, 'zh-TW'));
     state.activeTagFilters.forEach(tag => {
       if (!cachedLists.wishlistTagPool.includes(tag)) state.activeTagFilters.delete(tag);
@@ -42,10 +45,9 @@ window.TEH.state = {
     if ('publisherWhitelist' in res) cachedLists.white.publisher = getNames(res.publisherWhitelist);
     if ('authorWhitelist'    in res) cachedLists.white.author    = getNames(res.authorWhitelist);
     if ('wishlistRemarks'    in res) cachedLists.wishlistRemarks = res.wishlistRemarks || {};
-    if ('wishlistTags' in res) {
-      cachedLists.wishlistTags = res.wishlistTags || {};
-      rebuildTagPool(cachedLists.wishlistTags);
-    }
+    if ('wishlistTags'       in res) cachedLists.wishlistTags      = res.wishlistTags || {};
+    if ('wishlistRemovedAt'  in res) cachedLists.wishlistRemovedAt = res.wishlistRemovedAt || {};
+    if ('wishlistTags' in res || 'wishlistRemovedAt' in res) rebuildTagPool();
     if ('wishlistTagTemplates' in res) {
       cachedLists.wishlistTagTemplates = (res.wishlistTagTemplates || []).slice();
     }
@@ -60,12 +62,19 @@ window.TEH.state = {
     setTimeout(() => toast.remove(), 5000);
   }
 
-  async function saveWishlistData(bookId, note, tags, callback, preserveOrphanTags = false) {
-    if (!chrome.runtime?.id) return;
+  // 排隊執行：連續操作多本書時，後一次才會讀到前一次寫入的結果
+  function saveWishlistData(bookId, note, tags, callback, preserveOrphanTags = false) {
+    if (!chrome.runtime?.id) {
+      showErrorToast('⚠️ 尚未儲存：擴充功能已更新，請先複製輸入的內容，重新整理頁面後再試');
+      return;
+    }
+    return window.TEH.withSyncLock(() => writeWishlistData(bookId, note, tags, callback, preserveOrphanTags));
+  }
 
+  async function writeWishlistData(bookId, note, tags, callback, preserveOrphanTags) {
     let res;
     try {
-      res = await chrome.storage.sync.get(['wishlistRemarks', 'wishlistTags', 'wishlistTagTemplates']);
+      res = await chrome.storage.sync.get(WISHLIST_KEYS);
     } catch (e) {
       showErrorToast('⚠️ 備註儲存失敗：無法讀取同步儲存空間');
       return;
@@ -100,6 +109,13 @@ window.TEH.state = {
     const updates = { wishlistRemarks: remarks, wishlistTags: allTags };
     if (templatesChanged) updates.wishlistTagTemplates = templates;
 
+    // 剛編輯或移除的書籍不再沿用先前的「離開清單」時間
+    const removedAt = { ...res.wishlistRemovedAt };
+    if (bookId in removedAt) {
+      delete removedAt[bookId];
+      updates.wishlistRemovedAt = removedAt;
+    }
+
     // 寫入成功後才更新 cache，避免寫入失敗時 UI 顯示「已儲存」假象
     try {
       await chrome.storage.sync.set(updates);
@@ -111,40 +127,42 @@ window.TEH.state = {
       return;
     }
 
-    cachedLists.wishlistRemarks = remarks;
-    cachedLists.wishlistTags    = allTags;
-    rebuildTagPool(allTags);
-    if (templatesChanged) cachedLists.wishlistTagTemplates = templates;
+    updateCache(updates);
 
     if (callback) callback();
+  }
+
+  /** 依目前清單中的 bookId 標記離開清單的書籍，並清除逾期資料 */
+  async function reconcileRemovedBooks(currentIds) {
+    if (!chrome.runtime?.id) return;
+    try {
+      await window.TEH.withSyncLock(async () => {
+        const data = await chrome.storage.sync.get(WISHLIST_KEYS);
+        const updates = window.TEH.logic.reconcileRemovedBooks(data, currentIds, Date.now());
+        if (updates) await chrome.storage.sync.set(updates);
+      });
+    } catch (e) {
+      console.warn('[TEH] wishlist reconcile failed:', e);
+    }
+  }
+
+  async function loadInitialData(run) {
+    try {
+      const pending = await window.TEH.migrateLocalToSync();
+      const synced = await chrome.storage.sync.get(SYNC_KEYS);
+      // 尚未搬移成功的資料仍以本機內容顯示
+      updateCache({ ...pending, ...synced });
+    } catch (e) {
+      console.warn('[TEH] failed to load storage:', e);
+      return;
+    }
+    run(true);
   }
 
   function initStorage(run) {
     if (!chrome.runtime?.id) return;
 
-    chrome.storage.sync.get(SYNC_KEYS, (res) => {
-      if (chrome.runtime?.lastError) return;
-      if (SYNC_KEYS.some(k => res[k] !== undefined)) {
-        updateCache(res);
-        run(true);
-        return;
-      }
-      // Sync is empty — migrate from local if available (first run after update).
-      // Set localToSyncMigrated so management.js's migrateLocalToSync() skips the duplicate.
-      chrome.storage.local.get(MIGRATE_KEYS, (localRes) => {
-        if (chrome.runtime?.lastError) return;
-        const data = {};
-        MIGRATE_KEYS.forEach(k => { if (localRes[k] !== undefined) data[k] = localRes[k]; });
-        if (Object.keys(data).length) {
-          chrome.storage.sync.set(data, () => {
-            if (chrome.runtime?.lastError) console.warn('[TEH] local→sync migration failed:', chrome.runtime.lastError);
-          });
-          chrome.storage.local.set({ localToSyncMigrated: true });
-        }
-        updateCache(localRes);
-        run(true);
-      });
-    });
+    loadInitialData(run);
 
     chrome.storage.onChanged.addListener((changes, namespace) => {
       if (namespace !== 'sync') return;
@@ -157,5 +175,5 @@ window.TEH.state = {
     });
   }
 
-  window.TEH.storage = { initStorage, saveWishlistData, updateCache, showErrorToast };
+  window.TEH.storage = { initStorage, saveWishlistData, reconcileRemovedBooks, updateCache, showErrorToast };
 })();

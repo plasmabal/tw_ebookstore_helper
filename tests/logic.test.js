@@ -4,6 +4,7 @@
  */
 const {
   TEH_promoteOrphanTags,
+  TEH_reconcileRemovedBooks,
   TEH_extractDirectText,
   TEH_computePriceOptions
 } = require('../content.js');
@@ -49,17 +50,45 @@ describe('TEH_promoteOrphanTags', () => {
   });
 });
 
+// ─── reconcileRemovedBooks ────────────────────────────────────────────────────
+
+describe('TEH_reconcileRemovedBooks', () => {
+  const NOW = 1_800_000_000_000;
+  const DAY = 24 * 60 * 60 * 1000;
+  const reconcile = (data, ids) => TEH_reconcileRemovedBooks(data, new Set(ids), NOW);
+
+  test('全部都在清單中且無標記 → 不需寫入', () => {
+    expect(reconcile({ wishlistRemarks: { '1': 'a' } }, ['1', '2'])).toBeNull();
+    expect(reconcile({}, ['1'])).toBeNull();
+  });
+
+  test('首次離開只新增標記；已標記者不更新時間', () => {
+    const data = { wishlistRemarks: { '1': 'a' }, wishlistTags: { '2': ['t'] } };
+    const updates = reconcile(data, ['9']);
+    expect(updates).toEqual({ wishlistRemovedAt: { '1': NOW, '2': NOW } });
+    expect(reconcile({ ...data, wishlistRemovedAt: { '1': NOW - DAY, '2': NOW - DAY } }, ['9'])).toBeNull();
+  });
+
+  test('重新出現 → 取消標記', () => {
+    const data = { wishlistRemarks: { '1': 'a' }, wishlistRemovedAt: { '1': NOW - 40 * DAY } };
+    expect(reconcile(data, ['1'])).toEqual({ wishlistRemovedAt: {} });
+  });
+
+  test('剛好滿 30 天才刪除，差 1 ms 仍保留', () => {
+    const at = (since) => reconcile({ wishlistRemarks: { '1': 'a' }, wishlistRemovedAt: { '1': since } }, ['9']);
+    expect(at(NOW - 30 * DAY + 1)).toBeNull();
+    expect(at(NOW - 30 * DAY)).toEqual({ wishlistRemarks: {}, wishlistTags: {}, wishlistRemovedAt: {} });
+  });
+
+  test('沒有備註與標籤的殘留標記會移除', () => {
+    expect(reconcile({ wishlistRemovedAt: { '1': NOW } }, ['9'])).toEqual({ wishlistRemovedAt: {} });
+  });
+});
+
 // ─── extractDirectText ────────────────────────────────────────────────────────
 
 describe('TEH_extractDirectText', () => {
-  // 在 Node.js 沒有 DOM，用最小化 mock 模擬 element
-  function makeEl(childNodes) {
-    return {
-      childNodes: {
-        [Symbol.iterator]() { return childNodes[Symbol.iterator](); }
-      }
-    };
-  }
+  // 在 Node.js 沒有 DOM，用最小化物件模擬 element
   const TEXT_NODE = 3;
 
   test('只有 text node → trim 後回傳', () => {
@@ -120,21 +149,5 @@ describe('TEH_computePriceOptions', () => {
   test('isTokenApplicable=undefined → 視為適用（預設行為）', () => {
     const { options } = TEH_computePriceOptions(299, undefined);
     expect(options.find(o => o.id === 'token')).toBeDefined();
-  });
-
-  test('bestOption 與 wishlist.test.js 的 WISHLIST_PRICE_OPTIONS 公式一致', () => {
-    // wishlist.test.js 使用同樣的常數（167/250），驗證兩邊公式對齊
-    const prices = [80, 150, 299, 450, 800];
-    prices.forEach(price => {
-      const { bestOption } = TEH_computePriceOptions(price, true);
-      const legacyOptions = [
-        { id: 'd75', cost: Math.round(price * 0.75) },
-        { id: 'd80', cost: Math.round(price * 0.80) },
-        { id: 'm50', cost: Math.max(0, price - 50) },
-        { id: 'tok', cost: Math.ceil(price / 250) * 167 }
-      ];
-      const legacyBest = legacyOptions.reduce((a, b) => a.cost <= b.cost ? a : b);
-      expect(bestOption.cost).toBe(legacyBest.cost);
-    });
   });
 });

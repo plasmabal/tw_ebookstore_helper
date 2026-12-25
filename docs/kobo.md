@@ -11,7 +11,7 @@
 | 功能 | 支援 |
 |------|------|
 | 黑名單 (作者) | ✅ 書籍頁 / 搜尋頁 |
-| 黑名單 (出版社) | ❌ Kobo 不提供出版社連結 |
+| 黑名單 (出版社) | ❌ 尚未實作（見已知限制） |
 | 白名單 (作者) | ✅ 書籍頁 / 搜尋頁 |
 | 書名打叉 (teh-blacklisted-title) | ✅ 書籍頁 |
 | 價格試算 | ❌ 無 getPriceInfo |
@@ -20,14 +20,14 @@
 
 ### 書籍詳情頁 (`/tw/zh/ebook/XXXXX`)
 
-容器：`.primary-left-container`
+容器：`[data-testid="book-metadata-details"]`（2026-12 改版後的結構；舊版的 `.primary-left-container` 已不存在）
 
 ```js
-selector: '.primary-left-container',
+selector: '[data-testid="book-metadata-details"]',
 elements: (b) => ({
   publishers: [],
-  authors: Array.from(b.querySelectorAll('.visible-contributors a.contributor-name')),
-  title: b.querySelector('h1.title')
+  authors: Array.from(b.querySelectorAll('a[href*="/author/"]')),
+  title: b.querySelector('h1')
 })
 ```
 
@@ -46,8 +46,8 @@ elements: (b) => ({
 
 ## 已知限制
 
-- **出版社不標記**：Kobo 頁面不提供出版社連結，`publishers` 固定為空陣列。
-- **作者頁不存在**：Kobo 的作者連結會導向搜尋頁（`/tw/zh/search?contributor=...`），沒有獨立的作者詳情頁。
+- **出版社不標記**：`publishers` 固定為空陣列。2026-12 改版後，書籍頁已有出版社連結（`a[href*="fcsearchfield=Imprint"]`，位於上述容器之外），可標記但尚未實作。
+- **作者頁不標記**：2026-12 改版後，書籍頁的作者連結導向獨立的作者頁（`/tw/zh/author/...`），尚未確認其頁面結構。
 
 ## 測試 URL
 
