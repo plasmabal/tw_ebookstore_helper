@@ -7,18 +7,19 @@ window.TEH = window.TEH || {};
     try {
       if (!chrome.runtime?.id) return;
       if (typeof site.getPriceInfo !== 'function') return;
-      const items = site.getPriceInfo(document);
-      if (!items || !items.length) {
-        // 先前已注入，但頁面後來才顯示不適用（如獨家優惠說明較晚載入）
-        document.querySelectorAll(WIDGET_SELECTOR).forEach(el => el.remove());
-        return;
-      }
+      const items = site.getPriceInfo(document) || [];
+
+      // 先前已注入，但頁面後來才顯示不適用（如獨家優惠說明較晚載入、改為停止銷售）
+      const containers = new Set(items.map(info => info.container));
+      document.querySelectorAll(WIDGET_SELECTOR).forEach(el => {
+        if (!containers.has(el.parentElement)) el.remove();
+      });
 
       items.forEach(info => {
         if (!info.container) return;
         // 價格與領書適用性未變就略過；有變（如領書按鈕較晚載入）則重建
         const signature = `${info.price}|${info.isTokenApplicable}`;
-        const existing = info.container.querySelector(WIDGET_SELECTOR);
+        const existing = [...info.container.children].find(el => el.matches(WIDGET_SELECTOR));
         if (existing?.dataset.tehSignature === signature) return;
         existing?.remove();
 

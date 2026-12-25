@@ -175,6 +175,44 @@ describe('設定頁開啟期間資料在別處變更', () => {
     expect(names(data)).toEqual(['C']);
   });
 
+  test('同時編輯兩筆時，儲存、新增或刪除其他條目都保留未儲存的內容', async () => {
+    const e = (name) => ({ name, note: '', tags: [] });
+    const page = await openManagement({ sync: { schemaVersion: '0.2.0', publisherBlacklist: [e('A'), e('B'), e('C')] } });
+    const row = (n) => `#pub-list li:nth-child(${n})`;
+    const draft = () => page.$eval('#pub-list .edit-note-textarea', el => el.value);
+    const waitForList = (names) => waitForSync(page, d => d.publisherBlacklist.map(i => i.name).join() === names);
+
+    await page.click(`${row(1)} .edit-btn`);
+    await page.click(`${row(2)} .edit-btn`);
+    await page.type(`${row(2)} textarea`, '尚未儲存');
+    await retype(page, `${row(1)} .edit-name-input`, 'A2');
+    await page.click(`${row(1)} .btn-save-edit`);
+    await page.waitForSelector(`${row(1)} .item-name`, { timeout: 5000 });
+    expect(await draft()).toBe('尚未儲存');
+
+    await page.type('#pub-input', 'D');
+    await page.click('#add-pub');
+    await page.waitForSelector(`${row(4)} .item-name`, { timeout: 5000 });
+    expect(await draft()).toBe('尚未儲存');
+
+    await page.click(`${row(3)} .delete-btn`);
+    await waitForList('A2,B,D');
+    await page.waitForSelector(row(4), { hidden: true, timeout: 5000 });
+    expect(await draft()).toBe('尚未儲存');
+
+    await page.click(`${row(2)} .btn-save-edit`);
+    const data = await waitForSync(page, d => d.publisherBlacklist[1].note);
+    expect(data.publisherBlacklist.map(i => [i.name, i.note])).toEqual([['A2', ''], ['B', '尚未儲存'], ['D', '']]);
+  });
+
+  test('取消編輯後補上編輯期間的變更', async () => {
+    const page = await openManagement({ sync: testData });
+    await page.click('#pub-list .edit-btn');
+    await page.evaluate(() => chrome.storage.sync.set({ authorBlacklist: [{ name: '別處新增', note: '', tags: [] }] }));
+    await page.click('#pub-list .btn-cancel-edit');
+    await waitUntil(async () => (await textsOf(page, '#author-list .item-name')).join() === '別處新增', '名單未更新');
+  });
+
   test('編輯儲存失敗後，不影響之後的操作', async () => {
     const page = await open(['A', 'B']);
     await page.click('#pub-list .edit-btn');
@@ -418,7 +456,24 @@ describe('備份與還原', () => {
   });
 });
 
+test('讀墨設定：開關會寫入並於重新開啟時還原', async () => {
+  const page = await openManagement({ sync: testData });
+  await page.$eval('#toggle-auto-close-preview', el => el.click());
+  const sync = await waitForSync(page, d => d.readmooAutoClosePreviewDialog === true);
+  const page2 = await openManagement({ sync });
+  await page2.click('button[data-target="section-readmoo"]');
+  await waitUntil(() => page2.$eval('#toggle-auto-close-preview', el => el.checked), '開關未還原');
+});
+
 describe('資料遷移', () => {
+  test('寫入失敗時不更新 schemaVersion，下次重試', async () => {
+    // 補上 tags 後超過 8KB
+    const list = Array.from({ length: 200 }, (_, i) => ({ name: `作者${String(i).padStart(4, '0')}`, note: '' }));
+    const page = await openManagement({ sync: { authorBlacklist: list }, waitForInit: false });
+    await waitUntil(async () => (await textsOf(page, '#author-list .item-name')).length === 200, '名單未顯示');
+    expect(await getSync(page)).toEqual({ authorBlacklist: list });
+  });
+
   test('0.1.0 格式補上 tags 並更新 schemaVersion', async () => {
     const page = await openManagement({
       sync: { publisherBlacklist: [{ name: '舊格式出版社', note: '測試' }] }

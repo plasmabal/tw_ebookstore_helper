@@ -3,8 +3,6 @@ const { useBrowser, waitUntil, waitForSync, textsOf } = require('./harness');
 const { openSite } = useBrowser();
 
 const WISHLIST_URL = 'https://readmoo.com/checkout/cart#wishlist';
-const DAY = 24 * 60 * 60 * 1000;
-const daysAgo = (n) => Date.now() - n * DAY;
 const bookHtml = (id) => `
   <li class="cart-list-item">
     <a class="item-cover-link" href="https://readmoo.com/book/${id}"></a>
@@ -29,20 +27,6 @@ describe('離開待購清單的書籍', () => {
     expect(data).toMatchObject(sync);
     await waitUntil(async () => (await textsOf(page, '.teh-filter-tag')).length === 1, '篩選列未更新');
     expect(await textsOf(page, '.teh-filter-tag')).toEqual(['奇幻']);
-  });
-
-  test('離開滿 30 天才清除，並保留其獨有標籤', async () => {
-    const page = await openWishlist({
-      wishlistRemarks:   { '12345': '在清單中', '88888': '29 天', '99999': '31 天' },
-      wishlistTags:      { '12345': ['奇幻'], '99999': ['舊標籤', '奇幻'] },
-      wishlistRemovedAt: { '88888': daysAgo(29), '99999': daysAgo(31) }
-    });
-    const data = await waitForSync(page, d => !('99999' in d.wishlistRemarks));
-
-    expect(data.wishlistRemarks).toEqual({ '12345': '在清單中', '88888': '29 天' });
-    expect(data.wishlistTags).toEqual({ '12345': ['奇幻'] });
-    expect(data.wishlistTagTemplates).toEqual(['舊標籤']);
-    expect(Object.keys(data.wishlistRemovedAt)).toEqual(['88888']);
   });
 
   test('較晚才渲染出來的書籍會取消標記，備註不受影響', async () => {

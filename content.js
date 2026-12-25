@@ -27,9 +27,10 @@ const TEH_REMOVED_BOOK_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
  * @param {object} data       wishlistRemarks / wishlistTags / wishlistTagTemplates / wishlistRemovedAt
  * @param {Set<string>} currentIds  目前在清單中的 bookId
  * @param {number} now        目前時間（ms）
+ * @param {boolean} expire    是否刪除逾期資料；false 時只更新標記
  * @returns {object|null}     需要寫入的 key；無變動時為 null
  */
-function TEH_reconcileRemovedBooks(data, currentIds, now) {
+function TEH_reconcileRemovedBooks(data, currentIds, now, expire = true) {
   const remarks = { ...data.wishlistRemarks };
   const tags = { ...data.wishlistTags };
   const previous = data.wishlistRemovedAt || {};
@@ -39,7 +40,7 @@ function TEH_reconcileRemovedBooks(data, currentIds, now) {
   new Set([...Object.keys(remarks), ...Object.keys(tags)]).forEach(id => {
     if (currentIds.has(id)) return;
     const since = previous[id] ?? now;
-    if (now - since >= TEH_REMOVED_BOOK_RETENTION_MS) expiredIds.push(id);
+    if (expire && now - since >= TEH_REMOVED_BOOK_RETENTION_MS) expiredIds.push(id);
     else removedAt[id] = since;
   });
 
@@ -57,6 +58,45 @@ function TEH_reconcileRemovedBooks(data, currentIds, now) {
   const markersChanged = ids.length !== Object.keys(previous).length || ids.some(id => !(id in previous));
   if (markersChanged) updates.wishlistRemovedAt = removedAt;
   return Object.keys(updates).length ? updates : null;
+}
+
+/**
+ * 空間不足時，從最早離開清單的書籍開始清除，直到備註與標籤都放得下。
+ * 全部清除仍放不下時不清除任何資料。
+ *
+ * @param {object} data       wishlistRemarks / wishlistTags / wishlistRemovedAt
+ * @param {Set<string>} protectedIds  不可清除的 bookId（在清單中或正在編輯）
+ * @param {function(string, object): boolean} fits  判斷 key 的內容是否放得下
+ * @returns {{ data: object, evictedTags: string[], count: number }|null}  不需或無法清除時為 null
+ */
+function TEH_evictRemovedBooks(data, protectedIds, fits) {
+  const remarks = { ...data.wishlistRemarks };
+  const tags = { ...data.wishlistTags };
+  const removedAt = { ...data.wishlistRemovedAt };
+  const evictedTags = [];
+  let count = 0;
+
+  const oldestFirst = Object.keys(removedAt)
+    .filter(id => !protectedIds.has(id))
+    .sort((a, b) => removedAt[a] - removedAt[b]);
+
+  for (;;) {
+    const overfull = [['wishlistRemarks', remarks], ['wishlistTags', tags]]
+      .filter(([key, map]) => !fits(key, map)).map(([, map]) => map);
+    if (overfull.length === 0) break;
+    const id = oldestFirst.find(id => overfull.some(map => id in map));
+    if (!id) return null;
+    evictedTags.push(...(tags[id] || []));
+    delete remarks[id];
+    delete tags[id];
+    delete removedAt[id];
+    count++;
+  }
+  if (count === 0) return null;
+  return {
+    data: { wishlistRemarks: remarks, wishlistTags: tags, wishlistRemovedAt: removedAt },
+    evictedTags, count
+  };
 }
 
 function TEH_extractDirectText(el) {
@@ -85,7 +125,7 @@ function TEH_computePriceOptions(price, isTokenApplicable) {
 }
 
 if (typeof module !== 'undefined') {
-  module.exports = { TEH_promoteOrphanTags, TEH_reconcileRemovedBooks, TEH_extractDirectText, TEH_computePriceOptions };
+  module.exports = { TEH_promoteOrphanTags, TEH_reconcileRemovedBooks, TEH_evictRemovedBooks, TEH_extractDirectText, TEH_computePriceOptions };
 }
 
 // 掛到 window.TEH.logic 讓其他模組以顯式命名空間取用（runtime 呼叫，載入順序無虞）
@@ -94,6 +134,7 @@ if (typeof window !== 'undefined') {
   window.TEH.logic = {
     promoteOrphanTags:     TEH_promoteOrphanTags,
     reconcileRemovedBooks: TEH_reconcileRemovedBooks,
+    evictRemovedBooks:     TEH_evictRemovedBooks,
     extractDirectText:     TEH_extractDirectText,
     computePriceOptions:   TEH_computePriceOptions
   };

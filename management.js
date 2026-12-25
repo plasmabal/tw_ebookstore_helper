@@ -12,12 +12,14 @@ async function updateSync(keys, buildUpdates, onSuccess) {
   let updates;
   try {
     updates = await window.TEH.withSyncLock(async () => {
-      const result = buildUpdates(await chrome.storage.sync.get(keys));
-      if (result) await chrome.storage.sync.set(result);
+      const result = buildUpdates(await window.TEH.readSync(keys));
+      if (result) await window.TEH.writeSync(result);
       return result;
     });
   } catch (e) {
-    alert(`❌ 儲存失敗：${e.message}`);
+    alert(window.TEH.isQuotaError(e)
+      ? '❌ 儲存失敗：資料量超過同步儲存空間限制（每份名單 8 KB），請刪減部分條目或備註後再試。'
+      : `❌ 儲存失敗：${e.message}`);
     return;
   }
   if (updates && onSuccess) onSuccess();
@@ -99,8 +101,9 @@ async function runMigrations() {
 
 // --- Settings Loading ---
 
-function loadSettings() {
-  chrome.storage.sync.get(LIST_KEYS, (res) => {
+async function loadSettings() {
+  try {
+    const res = await window.TEH.readSync(LIST_KEYS);
     const pubBlack  = res.publisherBlacklist || [];
     const authorBlack = res.authorBlacklist  || [];
     const pubWhite  = res.publisherWhitelist || [];
@@ -122,7 +125,12 @@ function loadSettings() {
     document.getElementById('count-author-black').textContent = authorBlack.length;
     document.getElementById('count-pub-white').textContent   = pubWhite.length;
     document.getElementById('count-author-white').textContent = authorWhite.length;
-  });
+
+    const leftovers = await window.TEH.getLeftovers();
+    document.getElementById('local-data-notice').hidden = Object.keys(leftovers).length === 0;
+  } catch (e) {
+    console.warn('TEH: failed to load settings', e);
+  }
 }
 
 // 編輯中不重繪，避免清掉使用者正在輸入的內容
@@ -131,9 +139,7 @@ function refreshUnlessEditing() {
 }
 
 // 其他分頁或裝置變更名單時更新畫面
-chrome.storage.onChanged.addListener((changes, namespace) => {
-  if (namespace === 'sync' && LIST_KEYS.some(key => key in changes)) refreshUnlessEditing();
-});
+window.TEH.onDataChanged(LIST_KEYS, refreshUnlessEditing);
 
 // --- Tag Chip Input Component ---
 
@@ -159,12 +165,19 @@ function createTagChipInput(initialTags = []) {
 // --- List Rendering ---
 
 function renderList(container, items, storageKey) {
-  container.innerHTML = '';
-  items.forEach(item => {
+  // 編輯中的條目沿用原本的元素，保留尚未儲存的內容
+  const editing = [...container.children].filter(li => li.querySelector('.item-edit-row'));
+
+  const rows = items.map(item => {
+    const index = editing.findIndex(li => li.dataset.name === item.name);
+    if (index !== -1) return editing.splice(index, 1)[0];
     const li = document.createElement('li');
+    li.dataset.name = item.name;
     li.appendChild(buildDisplayRow(item, storageKey, li));
-    container.appendChild(li);
+    return li;
   });
+  // 剩下的是已在別處刪除、但仍在編輯的條目
+  container.replaceChildren(...rows, ...editing);
 }
 
 function buildDisplayRow(item, storageKey, li) {
@@ -263,7 +276,10 @@ function buildEditRow(item, storageKey, li) {
       const index = findItemIndex(list, item);
       // 條目已在別處刪除時重新加入，不丟棄使用者剛編輯的內容
       return { [storageKey]: index === -1 ? [...list, edited] : list.with(index, edited) };
-    }, loadSettings);
+    }, () => {
+      li.replaceChildren(); // 結束這筆的編輯狀態，讓它重新繪製
+      loadSettings();
+    });
   });
 
   const cancelBtn = document.createElement('button');
@@ -335,37 +351,35 @@ setupSection('white-author-input', 'white-author-note', 'add-white-author', 'aut
 
 // --- Tag Manager ---
 
-function loadListTagManager() {
+async function loadListTagManager() {
   const el = document.getElementById('list-tag-manager');
   if (!el) return;
 
-  chrome.storage.sync.get(LIST_KEYS, (res) => {
-    const tagCounts = Object.create(null); // 避免與 constructor 等內建屬性同名
-    LIST_KEYS.forEach(key => {
-      (res[key] || []).forEach(item => {
-        (item.tags || []).forEach(tag => {
-          tagCounts[tag] = (tagCounts[tag] || 0) + 1;
-        });
-      });
-    });
-    renderTagManagerContent(el, tagCounts, renameListTag, deleteListTag);
-  });
-}
-
-function loadWishlistTagManager() {
-  const el = document.getElementById('wishlist-tag-manager');
-  if (!el) return;
-
-  chrome.storage.sync.get(['wishlistTags', 'wishlistTagTemplates'], (res) => {
-    const tagCounts = Object.create(null); // 避免與 constructor 等內建屬性同名
-    Object.values(res.wishlistTags || {}).forEach(tags => {
-      (tags || []).forEach(tag => {
+  const res = await window.TEH.readSync(LIST_KEYS);
+  const tagCounts = Object.create(null); // 避免與 constructor 等內建屬性同名
+  LIST_KEYS.forEach(key => {
+    (res[key] || []).forEach(item => {
+      (item.tags || []).forEach(tag => {
         tagCounts[tag] = (tagCounts[tag] || 0) + 1;
       });
     });
-    const templates = res.wishlistTagTemplates || [];
-    renderWishlistTagManagerContent(el, tagCounts, templates, renameWishlistTag, deleteWishlistTag);
   });
+  renderTagManagerContent(el, tagCounts, renameListTag, deleteListTag);
+}
+
+async function loadWishlistTagManager() {
+  const el = document.getElementById('wishlist-tag-manager');
+  if (!el) return;
+
+  const res = await window.TEH.readSync(['wishlistTags', 'wishlistTagTemplates']);
+  const tagCounts = Object.create(null); // 避免與 constructor 等內建屬性同名
+  Object.values(res.wishlistTags || {}).forEach(tags => {
+    (tags || []).forEach(tag => {
+      tagCounts[tag] = (tagCounts[tag] || 0) + 1;
+    });
+  });
+  const templates = res.wishlistTagTemplates || [];
+  renderWishlistTagManagerContent(el, tagCounts, templates, renameWishlistTag, deleteWishlistTag);
 }
 
 function renderWishlistTagManagerContent(containerEl, tagCounts, templateTags, onRename, onDelete) {
@@ -601,28 +615,47 @@ document.getElementById('toggle-auto-close-preview').addEventListener('change', 
 
 // --- Backup and Restore ---
 
-function exportData() {
-  chrome.storage.sync.get(null, (res) => {
-    const keysToExport = [...LIST_KEYS, 'wishlistRemarks', 'wishlistTags', 'wishlistTagTemplates', 'schemaVersion'];
-    const exportObj = {};
-    keysToExport.forEach(key => {
-      if (res[key] !== undefined) exportObj[key] = res[key];
-    });
-
-    const blob = new Blob([JSON.stringify(exportObj, null, 2)], { type: 'application/json' });
-    const url  = URL.createObjectURL(blob);
-    const date = new Date();
-    // 日期與時間都用本地時區
-    const pad = (n) => String(n).padStart(2, '0');
-    const dateStr = `${date.getFullYear()}${pad(date.getMonth() + 1)}${pad(date.getDate())}`;
-    const timeStr = `${pad(date.getHours())}${pad(date.getMinutes())}`;
-
-    const a = document.createElement('a');
-    a.href     = url;
-    a.download = `teh_backup_${dateStr}_${timeStr}.json`;
-    a.click();
-    URL.revokeObjectURL(url);
+async function exportData() {
+  const keysToExport = [...LIST_KEYS, 'wishlistRemarks', 'wishlistTags', 'wishlistTagTemplates', 'schemaVersion'];
+  const res = await window.TEH.readSync(keysToExport);
+  const exportObj = {};
+  keysToExport.forEach(key => {
+    if (res[key] !== undefined) exportObj[key] = res[key];
   });
+
+  const blob = new Blob([JSON.stringify(exportObj, null, 2)], { type: 'application/json' });
+  const url  = URL.createObjectURL(blob);
+  const date = new Date();
+  // 日期與時間都用本地時區
+  const pad = (n) => String(n).padStart(2, '0');
+  const dateStr = `${date.getFullYear()}${pad(date.getMonth() + 1)}${pad(date.getDate())}`;
+  const timeStr = `${pad(date.getHours())}${pad(date.getMinutes())}`;
+
+  const a = document.createElement('a');
+  a.href     = url;
+  a.download = `teh_backup_${dateStr}_${timeStr}.json`;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
+async function restoreData(data) {
+  try {
+    await window.TEH.withSyncLock(async () => {
+      await chrome.storage.sync.set(data);
+      // 還原是整份覆蓋，仍留在 local 的舊資料不再合併進來
+      await window.TEH.markMigrated(Object.keys(data));
+      // Remove schemaVersion so migrations re-run on imported data
+      await chrome.storage.sync.remove('schemaVersion');
+      await runMigrations();
+    });
+  } catch (e) {
+    alert(window.TEH.isQuotaError(e)
+      ? '❌ 錯誤：資料量超過同步儲存空間限制（每份名單、全部備註、全部標籤各 8 KB，總計 100 KB），無法還原。請減少內容後再試。'
+      : `❌ 錯誤：無法還原（${e.message}）。`);
+    return;
+  }
+  alert('✅ 資料還原成功！');
+  loadSettings();
 }
 
 function handleImport(file) {
@@ -691,22 +724,7 @@ function handleImport(file) {
         keysToRestore.forEach(k => { if (k in data) safeData[k] = data[k]; });
         // 清除「離開清單」標記，避免剛還原的備註沿用舊時間而立即到期
         safeData.wishlistRemovedAt = {};
-        chrome.storage.sync.set(safeData, () => {
-          if (chrome.runtime?.lastError) {
-            const { message } = chrome.runtime.lastError;
-            alert(/quota/i.test(message)
-              ? '❌ 錯誤：資料量超過同步儲存空間限制（每份名單、全部備註、全部標籤各 8 KB，總計 100 KB），無法還原。請減少內容後再試。'
-              : `❌ 錯誤：無法還原（${message}）。`);
-            return;
-          }
-          // Remove schemaVersion so migrations re-run on imported data
-          chrome.storage.sync.remove('schemaVersion', () => {
-            runMigrations().then(() => {
-              alert('✅ 資料還原成功！');
-              loadSettings();
-            });
-          });
-        });
+        restoreData(safeData);
       }
     } catch (err) {
       alert('❌ 錯誤：無法解析 JSON 檔案。');
@@ -757,7 +775,7 @@ dropZone.addEventListener('drop', (e) => {
 
 async function init() {
   const pending = await window.TEH.migrateLocalToSync();
-  // 搬移未完成時先不做 schema 遷移：它會寫入空的 wishlistTags，使下次重試誤判 sync 已有資料
+  // 搬移未完成時先不做 schema 遷移，等資料都在 sync 後再執行
   if (Object.keys(pending).length === 0) await runMigrations();
 }
 

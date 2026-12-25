@@ -5,6 +5,7 @@
 const {
   TEH_promoteOrphanTags,
   TEH_reconcileRemovedBooks,
+  TEH_evictRemovedBooks,
   TEH_extractDirectText,
   TEH_computePriceOptions
 } = require('../content.js');
@@ -80,8 +81,48 @@ describe('TEH_reconcileRemovedBooks', () => {
     expect(at(NOW - 30 * DAY)).toEqual({ wishlistRemarks: {}, wishlistTags: {}, wishlistRemovedAt: {} });
   });
 
+  test('expire 為 false 時，逾期資料只保留標記不刪除', () => {
+    const data = { wishlistRemarks: { '1': 'a' }, wishlistRemovedAt: { '1': NOW - 31 * DAY } };
+    expect(TEH_reconcileRemovedBooks(data, new Set(['9']), NOW, false)).toBeNull();
+  });
+
   test('沒有備註與標籤的殘留標記會移除', () => {
     expect(reconcile({ wishlistRemovedAt: { '1': NOW } }, ['9'])).toEqual({ wishlistRemovedAt: {} });
+  });
+});
+
+// ─── evictRemovedBooks ────────────────────────────────────────────────────────
+
+describe('TEH_evictRemovedBooks', () => {
+  const data = {
+    wishlistRemarks: { '1': 'a', '2': 'b', '3': 'c', '4': 'd' },
+    wishlistTags: { '2': ['t'] },
+    wishlistRemovedAt: { '1': 300, '2': 100, '3': 200 }
+  };
+  const maxRemarks = (n) => (key, map) => key !== 'wishlistRemarks' || Object.keys(map).length <= n;
+
+  test('放得下時不清除', () => {
+    expect(TEH_evictRemovedBooks(data, new Set(), maxRemarks(4))).toBeNull();
+  });
+
+  test('由最早離開的開始，清到放得下為止', () => {
+    const result = TEH_evictRemovedBooks(data, new Set(), maxRemarks(2));
+    expect(result.data.wishlistRemarks).toEqual({ '1': 'a', '4': 'd' });
+    expect(result.data.wishlistTags).toEqual({});
+    expect(result.data.wishlistRemovedAt).toEqual({ '1': 300 });
+    expect(result.evictedTags).toEqual(['t']);
+    expect(result.count).toBe(2);
+  });
+
+  test('受保護的書籍不清除；清完仍放不下時完全不清除', () => {
+    expect(TEH_evictRemovedBooks(data, new Set(['2']), maxRemarks(3)).data.wishlistRemarks).not.toHaveProperty('3');
+    expect(TEH_evictRemovedBooks(data, new Set(), maxRemarks(0))).toBeNull();
+  });
+
+  test('只有標籤放不下時，不清除只有備註的書籍', () => {
+    const noTags = (key, map) => key !== 'wishlistTags' || Object.keys(map).length === 0;
+    expect(TEH_evictRemovedBooks({ ...data, wishlistRemovedAt: { '1': 1, '2': 2 } }, new Set(), noTags).data.wishlistRemarks)
+      .toEqual({ '1': 'a', '3': 'c', '4': 'd' });
   });
 });
 

@@ -39,6 +39,7 @@ window.TEH = window.TEH || {};
 
       const isAlreadyInWishlist = btn.classList.contains('active') || btn.innerText.includes('已加入');
       if (!isAlreadyInWishlist) {
+        window.TEH.storage.clearRemovedMark(bookId);
         setTimeout(() => showRemarkPopover(btn, bookId), 500);
       }
     });
@@ -214,37 +215,47 @@ window.TEH = window.TEH || {};
     return m ? m[1] : null;
   }
 
+  // 目前頁面上待購清單中的 bookId；不在清單頁時為空
+  function getCurrentIds() {
+    if (window.location.hash !== '#wishlist') return [];
+    return [...document.querySelectorAll('li.cart-list-item')].map(getItemBookId).filter(Boolean);
+  }
+
   function injectWishlistRemarks(refreshExisting = false) {
     if (!chrome.runtime?.id) return;
     if (window.location.hash !== '#wishlist') return;
 
     const items = document.querySelectorAll('li.cart-list-item');
-    scheduleReconcile(items);
+    scheduleReconcile();
     injectWishlistUI(items, refreshExisting);
   }
 
-  // 書單維持不變達此時間，才視為已載入完成
+  // 書單維持不變達此時間，才視為已載入完成；刪除無法復原，因此等待更久
   const RECONCILE_DELAY_MS = 2000;
+  const EXPIRE_DELAY_MS = 8000;
   let reconcileKey = null; // 已排程或已處理過的書單
-  let reconcileTimer = null;
+  let reconcileTimers = [];
 
   function resetReconcile() {
-    clearTimeout(reconcileTimer);
+    reconcileTimers.forEach(clearTimeout);
+    reconcileTimers = [];
     reconcileKey = null;
   }
 
   // 書單每次變動都重新計時；一個 bookId 都抓不到（多半是站方改版）則不處理。
-  function scheduleReconcile(items) {
-    const ids = [...items].map(getItemBookId).filter(Boolean);
+  function scheduleReconcile() {
+    const ids = getCurrentIds();
     if (ids.length === 0) { resetReconcile(); return; }
 
     const key = ids.sort().join();
     if (key === reconcileKey) return;
     resetReconcile();
     reconcileKey = key;
-    reconcileTimer = setTimeout(
-      () => window.TEH.storage.reconcileRemovedBooks(new Set(ids)), RECONCILE_DELAY_MS
-    );
+    const reconcile = (expire) => window.TEH.storage.reconcileRemovedBooks(new Set(ids), expire);
+    reconcileTimers = [
+      setTimeout(() => reconcile(false), RECONCILE_DELAY_MS),
+      setTimeout(() => reconcile(true), EXPIRE_DELAY_MS)
+    ];
   }
 
   // Inject remark + tag UI into each wishlist item
@@ -437,6 +448,7 @@ window.TEH = window.TEH || {};
     handleButton:     handleBookPageWishlistButton,
     inject:           injectWishlistRemarks,
     injectDetailNote: injectBookDetailNote,
-    resetReconcile
+    resetReconcile,
+    getCurrentIds
   };
 })();

@@ -666,3 +666,12 @@ textarea {
 .switch input:checked + .slider::before {
   transform: translateX(22px);
 }
+
+.local-data-notice {
+  margin: 0 0 16px;
+  padding: 12px 16px;
+  background: #fef7e0;
+  border: 1px solid #f9ab00;
+  border-radius: 8px;
+  line-height: 1.6;
+}

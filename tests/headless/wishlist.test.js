@@ -289,3 +289,51 @@ describe('書籍詳情頁：待購備註', () => {
     expect(await textsOf(page, `${NOTE}-text`)).toEqual(['延遲備註']);
   });
 });
+
+describe('書籍詳情頁：加入待購清單時填寫備註', () => {
+  const POPOVER = '.teh-remark-popover';
+  const openBook = (sync = {}) => openSite({
+    url: 'https://readmoo.com/book/12345',
+    html: '<button title="加入待購清單">待購清單</button><div role="dialog"><p id="modal">已加入</p></div><p id="outside">外部</p>',
+    sync
+  });
+  const clickAdd = async (page) => {
+    await page.waitForFunction(() => document.querySelector('button[title*="待購清單"]').dataset.tehObserved, { timeout: 5000 });
+    await page.click('button[title*="待購清單"]');
+    await page.waitForSelector(POPOVER, { timeout: 5000 });
+  };
+
+  test('彈出浮窗，儲存後寫入並關閉', async () => {
+    const page = await openBook();
+    await clickAdd(page);
+    await page.type(`${POPOVER} textarea`, '想買');
+    await page.click(`${POPOVER} .teh-btn-save`);
+    await page.waitForSelector(POPOVER, { hidden: true, timeout: 5000 });
+    expect((await getSync(page)).wishlistRemarks).toEqual({ '12345': '想買' });
+  });
+
+  test('儲存失敗時保留浮窗與輸入內容', async () => {
+    const page = await openBook();
+    await clickAdd(page);
+    await page.$eval(`${POPOVER} textarea`, el => { el.value = 'x'.repeat(9000); });
+    await page.click(`${POPOVER} .teh-btn-save`);
+    await page.waitForSelector('.teh-toast', { timeout: 5000 });
+    expect(await page.$eval(`${POPOVER} textarea`, el => el.value.length)).toBe(9000);
+  });
+
+  test('點擊站方對話框不關閉浮窗，點擊其他地方才關閉', async () => {
+    const page = await openBook();
+    await clickAdd(page);
+    await page.$eval('#modal', el => el.click());
+    expect(await page.$(POPOVER)).not.toBeNull();
+    await page.$eval('#outside', el => el.click());
+    expect(await page.$(POPOVER)).toBeNull();
+  });
+
+  test('重新加入清單時取消「離開清單」標記', async () => {
+    const page = await openBook({ wishlistRemarks: { '12345': '之前的備註' }, wishlistRemovedAt: { '12345': 1 } });
+    await clickAdd(page);
+    const data = await waitForSync(page, d => !('12345' in d.wishlistRemovedAt));
+    expect(data.wishlistRemarks).toEqual({ '12345': '之前的備註' });
+  });
+});

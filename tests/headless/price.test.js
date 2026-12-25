@@ -72,6 +72,46 @@ describe('Readmoo 價格試算', () => {
     await page.waitForSelector('.teh-price-helper-container', { hidden: true, timeout: 5000 });
   });
 
+  // 記錄試算被移除的次數，用來偵測反覆重建
+  const countRemovals = (page) => page.evaluate(() => {
+    window.removals = 0;
+    new MutationObserver(records => records.forEach(r => r.removedNodes.forEach(n => {
+      if (n.className?.startsWith?.('teh-')) window.removals++;
+    }))).observe(document.body, { childList: true, subtree: true });
+  });
+
+  test.each([
+    ['一般頁面', detail()],
+    ['價格區塊互相包含', '<div class="panel-body"><div>電子書售價 <br>199<div class="price">電子書：<strong>299</strong></div></div></div>']
+  ])('內容未變時不重建（%s）', async (_name, html) => {
+    const page = await openBook(html);
+    await page.waitForSelector('.teh-best-option-btn', { timeout: 5000 });
+    await countRemovals(page);
+    await page.evaluate(() => document.body.appendChild(document.createElement('div')));
+    await settle();
+    expect(await page.evaluate(() => window.removals)).toBe(0);
+  });
+
+  test('活動頁宣傳卡片：顯示試算', async () => {
+    const page = await openSite({
+      url: 'https://readmoo.com/campaign/x', html: '<div class="panel-body"><div>電子書售價 <br>199</div></div>'
+    });
+    await page.waitForSelector('.panel-body .teh-best-option-btn', { timeout: 5000 });
+    expect((await textsOf(page, '.teh-price-dropdown li'))[0]).toBe('75折: 149 (最佳)');
+  });
+
+  test('待購清單：書籍改為停止銷售時移除提示，其他書不受影響', async () => {
+    const page = await openSite({ url: 'https://readmoo.com/checkout/cart#wishlist', fixture: 'wishlist_prices.html' });
+    await waitUntil(async () => (await page.$$('.teh-best-price-hint')).length === 2, '提示未顯示');
+    await page.evaluate(() => {
+      const span = document.createElement('span');
+      span.className = 'text-attention';
+      span.textContent = '停止銷售';
+      document.querySelector('li.cart-list-item').appendChild(span);
+    });
+    await waitUntil(async () => (await page.$$('.teh-best-price-hint')).length === 1, '提示未移除');
+  });
+
   test('詳情頁：限時獨家優惠不顯示試算', async () => {
     const page = await openBook(detail('<div class="promotion-rule">不再適用其他優惠</div>'));
     await settle();
