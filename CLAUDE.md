@@ -32,6 +32,17 @@ npm run build                                   # 打包 extension（產出 zip�
 - `npm run test:e2e`：`content.test.js`、`books.test.js`（skip）、`kobo.test.js`、`readmoo_prices.test.js`，需連線真實網站，慢且脆，用來偵測網站改版。博客來測試因 Cloudflare WAF 全部 skip，其標記邏輯改由 `tests/headless/blacklist.test.js` 驗證。
 - **`test:extension`、`test:e2e`、`test:all` 會搶走使用者的 focus，agent 執行前須先詢問。**
 
+## 本機開發環境注意事項
+
+**使用者日常使用的 Chrome 直接以「載入未封裝項目」載入本目錄**，且 `manifest.json` 的 `key` 讓它與商店版共用 extension ID 與資料。因此工作目錄中的改動不論是否 commit，重新載入擴充功能後就會作用在使用者的真實資料上。
+
+- **未經真 Chrome 驗證的改動先在副本測試**，尤其是 `manifest.json` 與會寫入或刪除 storage 的程式；不要把這類改動留在工作目錄。
+- 請使用者試用會影響資料的改動前，先請使用者從設定頁匯出備份。
+- **完成一批修改並 commit 後，提醒使用者 push**（push 前仍須經使用者同意），避免 commit 只存在本機。
+- **`chrome://extensions` 卡在「正在重新載入...」時，先不要重開 Chrome**：先把整個目錄（含 `.git`）備份到其他位置，再繼續處理。
+
+> 2026-12-25 事件：擴充功能卡在重新載入，Chrome 更新並重開約 40 秒後，整個專案目錄從磁碟消失（不在垃圾桶），9 個未 push 的 commit 紀錄與 2 個 stash 遺失，程式碼靠暫存副本重建。懷疑與 Chrome 有關但未證實，類似的舊回報見 https://issues.chromium.org/issues/40229414 。
+
 ## 架構概覽
 
 這是一個 Manifest V3 Chrome Extension，**無 bundler、無 framework**，所有 JS 直接載入。
