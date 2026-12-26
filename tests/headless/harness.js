@@ -43,6 +43,15 @@ async function openSite(browser, { url, fixture, html, sync = {}, local = {} }) 
   });
 
   await page.evaluateOnNewDocument(installFakeChrome, { sync, local });
+  // 測試需要檢查 closed shadow root 的內容，因此改為 open 並記錄原本的設定
+  await page.evaluateOnNewDocument(() => {
+    window.shadowModes = [];
+    const { attachShadow } = Element.prototype;
+    Element.prototype.attachShadow = function(init) {
+      window.shadowModes.push(init.mode);
+      return attachShadow.call(this, { ...init, mode: 'open' });
+    };
+  });
   await page.goto(url, { waitUntil: 'domcontentloaded' });
   for (const css of readFiles(siteScripts.css)) await page.addStyleTag({ content: css });
   for (const js of readFiles(siteScripts.js)) await page.evaluate(js);

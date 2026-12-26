@@ -5,7 +5,9 @@ const LIST_KEYS = window.TEH.LIST_KEYS;
 const SCHEMA_VERSIONS = ['0.1.0', '0.2.0'];
 const CURRENT_SCHEMA = '0.2.0';
 
-const { findItemIndex, assertNoDuplicates, withAliases } = window.TEH.lists;
+const {
+  findItemIndex, assertNoDuplicates, withAliases, aliasesOf, tagsOf, validItems, findByName, applyEdit, otherListKey
+} = window.TEH.lists;
 
 // 以最新資料修改名單（見 teh-lists.js 的 update）；失敗（如超過空間上限）時提示使用者
 async function updateSync(keys, buildUpdates, onSuccess) {
@@ -123,7 +125,7 @@ async function loadSettings() {
     // Rebuild shared tag pool from all list items
     const allTags = new Set();
     [...pubBlack, ...authorBlack, ...pubWhite, ...authorWhite].forEach(item => {
-      (item.tags || []).forEach(t => allTags.add(t));
+      tagsOf(item).forEach(t => allTags.add(t));
     });
     listTagPool.splice(0, listTagPool.length, ...allTags);
 
@@ -212,7 +214,7 @@ function renderList(container, items, storageKey) {
   // 編輯中的條目沿用原本的元素，保留尚未儲存的內容
   const editing = [...container.children].filter(li => li.querySelector('.item-edit-row'));
 
-  const rows = items.map(item => {
+  const rows = validItems(items).map(item => {
     const index = editing.findIndex(li => li.dataset.name === item.name);
     if (index !== -1) return editing.splice(index, 1)[0];
     const li = document.createElement('li');
@@ -238,10 +240,11 @@ function buildDisplayRow(item, storageKey, li) {
   const heading = document.createElement('div');
   heading.className = 'item-heading';
   heading.appendChild(nameSpan);
-  if (item.aliases?.length) {
+  const aliases = aliasesOf(item);
+  if (aliases.length) {
     const aliasSpan = document.createElement('span');
     aliasSpan.className = 'item-aliases';
-    aliasSpan.textContent = `別名：${item.aliases.join('、')}`;
+    aliasSpan.textContent = `別名：${aliases.join('、')}`;
     heading.appendChild(aliasSpan);
   }
   contentDiv.appendChild(heading);
@@ -253,10 +256,11 @@ function buildDisplayRow(item, storageKey, li) {
     contentDiv.appendChild(noteSpan);
   }
 
-  if (item.tags && item.tags.length > 0) {
+  const tags = tagsOf(item);
+  if (tags.length > 0) {
     const tagsDiv = document.createElement('div');
     tagsDiv.className = 'item-tags';
-    item.tags.forEach(tag => {
+    tags.forEach(tag => {
       const chip = document.createElement('span');
       chip.className = 'item-tag-chip';
       chip.textContent = tag;
@@ -281,12 +285,13 @@ function buildDisplayRow(item, storageKey, li) {
   delBtn.className = 'delete-btn';
   delBtn.title = '刪除';
   delBtn.textContent = '🗑️';
-  delBtn.addEventListener('click', () => {
-    updateSync([storageKey], (res) => {
+  delBtn.addEventListener('click', async () => {
+    await updateSync([storageKey], (res) => {
       const list = res[storageKey] || [];
       const index = findItemIndex(list, item);
       return index === -1 ? null : { [storageKey]: list.toSpliced(index, 1) };
-    }, loadSettings);
+    });
+    loadSettings(); // 已在別處變更而沒有刪除時，顯示最新內容
   });
 
   actionsDiv.appendChild(editBtn);
@@ -307,7 +312,7 @@ function buildEditRow(item, storageKey, li) {
   nameInput.value = item.name;
   nameInput.placeholder = '名稱 (必填)';
 
-  const aliasInput = createAliasInput(item.aliases);
+  const aliasInput = createAliasInput(aliasesOf(item));
 
   const noteTextarea = document.createElement('textarea');
   noteTextarea.className = 'edit-note-textarea';
@@ -315,7 +320,7 @@ function buildEditRow(item, storageKey, li) {
   noteTextarea.placeholder = '備註 (選填)';
   noteTextarea.rows = 3;
 
-  const tagInput = createTagChipInput(item.tags || []);
+  const tagInput = createTagChipInput(tagsOf(item));
 
   const actionsDiv = document.createElement('div');
   actionsDiv.className = 'edit-actions';
@@ -326,12 +331,24 @@ function buildEditRow(item, storageKey, li) {
   saveBtn.addEventListener('click', () => {
     const edited = buildItem(nameInput, aliasInput, noteTextarea, tagInput);
     if (!edited.name) return;
-    updateSync([storageKey], (res) => {
+    const otherKey = otherListKey(storageKey);
+    updateSync([storageKey, otherKey], (res) => {
       const list = res[storageKey] || [];
       const index = findItemIndex(list, item);
-      assertNoDuplicates(list.filter((_, i) => i !== index), edited, item);
-      // 條目已在別處刪除時重新加入，不丟棄使用者剛編輯的內容
-      return { [storageKey]: index === -1 ? [...list, edited] : list.with(index, edited) };
+      if (index === -1) {
+        if (list.some(i => i?.name === item.name)) {
+          throw new Error(`「${item.name}」已在別處變更，且名單中有多筆同名，無法確定是哪一筆。請取消編輯後再修改。`);
+        }
+        if (findByName(res[otherKey], item.name)) {
+          throw new Error(`「${item.name}」已不在這份名單中，另一份名單則有相同名稱。請取消編輯後確認。`);
+        }
+        // 條目已在別處刪除時重新加入，不丟棄使用者剛編輯的內容
+        assertNoDuplicates(list, edited);
+        return { [storageKey]: [...list, edited] };
+      }
+      const merged = applyEdit(list[index], item, edited);
+      assertNoDuplicates(list.filter((_, i) => i !== index), merged, list[index]);
+      return { [storageKey]: list.with(index, merged) };
     }, () => {
       li.replaceChildren(); // 結束這筆的編輯狀態，讓它重新繪製
       loadSettings();

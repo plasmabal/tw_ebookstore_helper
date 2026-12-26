@@ -173,3 +173,73 @@ describe('網站標記：以別名比對', () => {
     await page.waitForSelector('#publisher.teh-blacklisted-text', { timeout: 5000 });
   });
 });
+
+describe('設定頁：編輯期間名單在別處變更', () => {
+  const EDIT = '#pub-list .item-edit-row';
+  const startEdit = (page) => page.click('#pub-list li:nth-child(1) .edit-btn');
+  const change = (page, items) => page.evaluate((data) => chrome.storage.sync.set(data), items);
+  const save = (page) => page.click(`${EDIT} .btn-save-edit`);
+
+  test('只套用改過的欄位，保留別處新增的別名與備註', async () => {
+    const page = await openWith([entry('甲', ['舊別名', '要移除'], { tags: ['原標籤', '別處刪除'] })]);
+    await startEdit(page);
+    await change(page, { publisherBlacklist: [entry('甲', ['舊別名', '要移除', '新別名'], { note: '別處的備註', tags: ['原標籤', '別處標籤'] })] });
+    await page.click(`${EDIT} [aria-label="移除別名 要移除"]`);
+    await page.type(`${EDIT} .tag-text-input`, '新標籤');
+    await page.keyboard.press('Enter');
+    await save(page);
+    const { publisherBlacklist } = await waitForSync(page, s => s.publisherBlacklist[0].tags.includes('新標籤'));
+    expect(publisherBlacklist).toEqual([entry('甲', ['舊別名', '新別名'], { note: '別處的備註', tags: ['原標籤', '別處標籤', '新標籤'] })]);
+  });
+
+  test('兩邊都改了備註時提示，不覆蓋，並保留輸入內容', async () => {
+    const page = await openWith([entry('甲', null, { note: '原本' })]);
+    await startEdit(page);
+    const latest = [entry('甲', null, { note: '別處改的' })];
+    await change(page, { publisherBlacklist: latest });
+    await retype(page, `${EDIT} .edit-note-textarea`, '這裡改的');
+    await save(page);
+    await waitUntil(() => page.dialogs.length === 1);
+    expect(page.dialogs[0]).toContain('別處改的');
+    expect((await getSync(page)).publisherBlacklist).toEqual(latest);
+    expect(await page.$eval(`${EDIT} .edit-note-textarea`, el => el.value)).toBe('這裡改的');
+  });
+
+  test.each([
+    ['已併入其他筆的別名', { publisherBlacklist: [entry('乙', ['甲'])] }],
+    ['已改到另一份名單', { publisherBlacklist: [entry('乙')], publisherWhitelist: [entry('甲')] }],
+    ['有兩筆同名而無法確定', { publisherBlacklist: [entry('甲', null, { note: '一' }), entry('甲', null, { note: '二' })] }]
+  ])('%s時提示，不重複建立', async (_label, latest) => {
+    const page = await openWith([entry('甲'), entry('乙')]);
+    await startEdit(page);
+    await change(page, latest);
+    await retype(page, `${EDIT} .edit-note-textarea`, '編輯中');
+    await save(page);
+    await waitUntil(() => page.dialogs.length === 1);
+    expect(await getSync(page, Object.keys(latest))).toEqual(latest);
+    expect(await page.$(EDIT)).not.toBeNull();
+  });
+
+  test('有多筆同名時，即使改了名稱也不另外新增', async () => {
+    const page = await openWith([entry('甲')]);
+    await startEdit(page);
+    const latest = [entry('甲', null, { note: '一' }), entry('甲', null, { note: '二' })];
+    await change(page, { publisherBlacklist: latest });
+    await retype(page, `${EDIT} .edit-name-input`, '丙');
+    await save(page);
+    await waitUntil(() => page.dialogs.length === 1);
+    expect((await getSync(page)).publisherBlacklist).toEqual(latest);
+  });
+
+  test('名單含異常資料時，其他條目仍可顯示、編輯與刪除', async () => {
+    const page = await openManagement({
+      sync: { schemaVersion: '0.2.0', publisherBlacklist: [null, { name: '甲', aliases: 'x', note: '', tags: 'x' }, entry('乙')] }, waitForInit: false
+    });
+    await waitUntil(async () => (await textsOf(page, '#pub-list .item-name')).join() === '甲,乙');
+    await page.click('#pub-list li:nth-child(1) .edit-btn');
+    await page.waitForSelector(EDIT);
+    await page.click(`${EDIT} .btn-cancel-edit`);
+    await page.click('#pub-list li:nth-child(2) .delete-btn');
+    await waitForSync(page, s => s.publisherBlacklist.length === 2);
+  });
+});
