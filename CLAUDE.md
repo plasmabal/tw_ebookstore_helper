@@ -28,7 +28,7 @@ npm run build:dev                               # 產生供本機 Chrome 載入�
 ```
 
 **測試分流**：
-- `npm test`：`logic.test.js` 與 `tests/headless/`，使用 headless shell 與模擬的 `chrome` API，日常開發使用此指令。
+- `npm test`：`logic.test.js`、`tests/logic/` 與 `tests/headless/`，使用 headless shell 與模擬的 `chrome` API，日常開發使用此指令。
 - `npm run test:extension`：`tests/extension/`，只驗證 headless 測不到的項目（manifest 注入、isolated world、跨分頁同步、真實 storage 行為）。修改 `manifest.json` 或 `tests/headless/fakeChrome.js` 後、以及 release 前執行。
 - `npm run test:e2e`：`content.test.js`、`books.test.js`（skip）、`kobo.test.js`、`readmoo_prices.test.js`，需連線真實網站，慢且脆，用來偵測網站改版。博客來測試因 Cloudflare WAF 全部 skip，其標記邏輯改由 `tests/headless/blacklist.test.js` 驗證。
 - **`test:extension`、`test:e2e`、`test:all` 會搶走使用者的 focus，agent 執行前須先詢問。**

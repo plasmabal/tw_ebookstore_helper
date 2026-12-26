@@ -3,13 +3,15 @@
  * 此函式會被序列化後送進瀏覽器執行，不可引用外部變數。
  *
  * 有模擬：callback 與 Promise 兩種呼叫方式、runtime.lastError、onChanged、
- *         sync 的單一 key 8KB 與總量 100KB 上限。
+ *         sync 的單一 key 8KB、總量 100KB 與 512 個 key 上限。
+ * 額外提供 storage.sync.applyRemote()，模擬從其他裝置同步進來的變更（不受配額限制）。
  * 未模擬：寫入頻率上限、跨分頁／跨裝置同步、content script 的 isolated world。
  */
 function installFakeChrome(seed) {
   const clone = (v) => JSON.parse(JSON.stringify(v));
   const bytes = (s) => new TextEncoder().encode(s).length;
-  const itemSize = ([k, v]) => bytes(k) + bytes(JSON.stringify(v));
+  // Chrome 序列化時會把 < 轉為 \u003C
+  const itemSize = ([k, v]) => bytes(k) + bytes(JSON.stringify(v).replaceAll('<', '\\u003C'));
   const listeners = [];
   const runtime = { id: 'fake-extension-id' };
 
@@ -66,6 +68,9 @@ function installFakeChrome(seed) {
             if (Object.entries(next).reduce((sum, e) => sum + itemSize(e), 0) > limits.total) {
               throw new Error('Resource::kQuotaBytes quota exceeded');
             }
+            if (Object.keys(next).length > limits.maxItems) {
+              throw new Error('MAX_ITEMS quota exceeded');
+            }
           }
           commit(next);
         }, callback);
@@ -79,6 +84,11 @@ function installFakeChrome(seed) {
       },
       clear(callback) {
         return respond(() => commit({}), callback);
+      },
+      applyRemote(items, removedKeys = []) {
+        const next = { ...data, ...clone(items) };
+        removedKeys.forEach(k => delete next[k]);
+        commit(next);
       }
     };
   }
@@ -86,7 +96,7 @@ function installFakeChrome(seed) {
   window.chrome = {
     runtime,
     storage: {
-      sync: createArea('sync', { perItem: 8192, total: 102400 }),
+      sync: createArea('sync', { perItem: 8192, total: 102400, maxItems: 512 }),
       local: createArea('local', null),
       onChanged: { addListener: (fn) => listeners.push(fn) }
     }

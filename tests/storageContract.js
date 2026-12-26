@@ -66,6 +66,53 @@ function describeStorageContract(openPage) {
       expect(message).toMatch(/quota/i);
     });
 
+    test('最多 512 個 key', async () => {
+      const results = await page.evaluate(async () => {
+        const attempt = (items) => chrome.storage.sync.set(items).then(() => 'ok', e => e.message);
+        const items = Object.fromEntries(Array.from({ length: 512 }, (_, i) => [`k${i}`, 1]));
+        return [await attempt(items), await attempt({ extra: 1 }), await attempt({ k0: 2 }),
+                Object.keys(await chrome.storage.sync.get(null)).length];
+      });
+      expect(results).toEqual(['ok', expect.stringMatching(/quota|MAX_ITEMS/i), 'ok', 512]);
+    });
+
+    test('同一次 set 放大與清空不同的 key 時，以寫入後的總量計算', async () => {
+      const results = await page.evaluate(async () => {
+        const attempt = (items) => chrome.storage.sync.set(items).then(() => 'ok', e => e.message);
+        const big = 'x'.repeat(8000);
+        await chrome.storage.sync.set(Object.fromEntries(Array.from({ length: 12 }, (_, i) => [`k${i}`, big])));
+        // 新資料排在前面：若逐一檢查就會先超過總量
+        return [await attempt({ a: big }), await attempt({ a: big, k0: {} }),
+                (await chrome.storage.sync.get(['a', 'k0']))];
+      });
+      expect(results[0]).toMatch(/quota/i);
+      expect(results[1]).toBe('ok');
+      expect(results[2]).toEqual({ a: 'x'.repeat(8000), k0: {} });
+    });
+
+    test('< 會轉義為 6 bytes；含時間戳的紀錄以多 2 bytes 估算時放得下', async () => {
+      const results = await page.evaluate(async () => {
+        const attempt = (value) => chrome.storage.sync.set({ k: value }).then(() => 'ok', e => e.message);
+        const record = (length) => ({ n: 'x'.repeat(length), r: 1782000000000 });
+        const overhead = 1 + JSON.stringify(record(0)).length + 2;
+        return [await attempt('<'.repeat(1364)), await attempt('<'.repeat(1365)), await attempt(record(8192 - overhead))];
+      });
+      expect(results).toEqual(['ok', expect.stringMatching(/quota/i), 'ok']);
+    });
+
+    test('批次 remove 只觸發一次 onChanged', async () => {
+      const events = await page.evaluate(async () => {
+        await chrome.storage.sync.set({ a: {}, b: 2, c: 3 });
+        await new Promise(r => setTimeout(r, 200));
+        const received = [];
+        chrome.storage.onChanged.addListener((changes) => received.push(changes));
+        await chrome.storage.sync.remove(['a', 'b', 'missing']);
+        await new Promise(r => setTimeout(r, 200));
+        return received;
+      });
+      expect(events).toEqual([{ a: { oldValue: {} }, b: { oldValue: 2 } }]);
+    });
+
     test('onChanged 只包含有變動的 key，並附新舊值', async () => {
       const event = await page.evaluate(async () => {
         await chrome.storage.sync.set({ same: 1, edited: 'old' });

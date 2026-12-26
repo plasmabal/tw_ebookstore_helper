@@ -13,6 +13,7 @@
 | 要測的東西 | 位置 |
 |---|---|
 | 不碰 DOM 的計算 | `tests/logic.test.js` |
+| 待購清單的儲存（`teh-books.js`） | `tests/logic/books.test.js`，在 Node 執行，可在任一寫入步驟中斷或插入其他頁面的變更（見 `booksHarness.js`） |
 | 書店頁面上的行為 | `tests/headless/`，用 `openSite` |
 | 設定頁的行為 | `tests/headless/`，用 `openManagement` |
 | 只有真擴充功能才有的行為 | `tests/extension/`（盡量少放，會搶 focus） |
@@ -165,7 +166,7 @@ describe('...', () => {
 
 | 組別 | 指令 | 內容 | 搶 focus |
 |---|---|---|---|
-| `logic` | `npm test` | 純函數，不開瀏覽器 | 否 |
+| `logic` | `npm test` | 純函數與儲存邏輯，不開瀏覽器 | 否 |
 | `headless` | `npm test` | `tests/headless/`，頁面行為 | 否 |
 | `extension` | `npm run test:extension` | `tests/extension/`，真擴充功能 smoke test | 是 |
 | `e2e` | `npm run test:e2e` | 真實網站，偵測網站改版 | 是 |

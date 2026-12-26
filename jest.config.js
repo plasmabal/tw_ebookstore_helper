@@ -10,7 +10,7 @@ module.exports = {
     {
       displayName: 'logic',
       testEnvironment: 'node',
-      testMatch: ['<rootDir>/tests/logic.test.js']
+      testMatch: ['<rootDir>/tests/logic.test.js', '<rootDir>/tests/logic/*.test.js']
     },
     {
       displayName: 'headless',
