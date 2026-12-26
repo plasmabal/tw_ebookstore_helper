@@ -140,6 +140,53 @@ describe('Kobo 名單標記', () => {
     expect(await marks(page, 'h1')).toEqual(TITLE);
   });
 
+  const detailPage = (imprint) => `
+    <main>
+      <div data-testid="book-metadata-details">
+        <div data-testid="book-cover-container"><img alt="封面"></div>
+        <h1 data-testid="book-title">書名</h1>
+        <div aria-label="由"><span><a href="https://www.kobo.com/tw/zh/author/b">白作者</a></span></div>
+      </div>
+      <div data-testid="book-synopsis-and-about"><div data-testid="product-detail-book-about-details">
+        <div hidden="until-found"><ul>
+          <li><span>出版商：</span><span id="company">黑出版社</span></li>
+          <li><span>出版單位：</span><a id="imprint" href="https://www.kobo.com/tw/zh/search?query=x&fcsearchfield=Imprint">${imprint}</a></li>
+        </ul></div>
+      </div></div>
+      <a id="other" href="https://www.kobo.com/tw/en/search?query=x&fcsearchfield=imprint">黑出版社</a>
+    </main>`;
+
+  test('詳情頁：標記出版單位（收合時也標記），黑名單時書名與封面一併標記', async () => {
+    const page = await openMarked('https://www.kobo.com/tw/zh/ebook/x', detailPage('黑出版社'));
+    expect(await marks(page, '#imprint')).toEqual(BLACK);
+    expect(await marks(page, 'h1')).toEqual(TITLE);
+    expect(await marks(page, '[data-testid="book-metadata-details"]')).toEqual(BLOCK);
+    expect(await marks(page, '#company')).toEqual([]);
+    expect(await marks(page, '#other')).toEqual([]);
+  });
+
+  test('詳情頁：優良出版社只標記名稱', async () => {
+    const page = await openMarked('https://www.kobo.com/tw/zh/ebook/x', detailPage('白出版社'));
+    expect(await marks(page, '#imprint')).toEqual(WHITE);
+    expect(await marks(page, 'h1')).toEqual([]);
+  });
+
+  test('作者頁（舊版版面）：標記作者與書名，不誤標系列名稱', async () => {
+    const item = (id, author) => `
+      <li class="item-wrapper book" data-ratunit="item" id="${id}"><div class="item-detail"><div class="item-info">
+        <h2 class="title product-field"><a href="/tw/zh/ebook/x">書名</a></h2>
+        <div class="contributors product-field contributor-list"><span class="synopsis-text">由
+          <a class="contributor-name" href="/tw/zh/author/x">${author}</a></span></div>
+        <span class="product-sequence-field"><a class="series" href="/tw/zh/series/x">黑作者</a></span>
+      </div></div></li>`;
+    const page = await openMarked('https://www.kobo.com/tw/zh/author/x', `<ul class="result-items">${item('a', '黑作者')}${item('b', '白作者')}</ul>`);
+    expect(await marks(page, '#a .contributor-name')).toEqual(BLACK);
+    expect(await marks(page, '#a h2 a')).toEqual(TITLE);
+    expect(await marks(page, '#a .series')).toEqual([]);
+    expect(await marks(page, '#b .contributor-name')).toEqual(WHITE);
+    expect(await marks(page, '#b h2 a')).toEqual([]);
+  });
+
   test('搜尋頁：只標記符合的書籍', async () => {
     const card = (id, author) => `
       <div data-ratunit="item" id="${id}">

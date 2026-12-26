@@ -183,7 +183,8 @@
               {
                 selector: '[data-testid="book-metadata-details"]',
                 elements: (b) => ({
-                  publishers: [],
+                  // 出版單位在頁面下方的「關於本書」，不在書籍資訊區塊內
+                  publishers: Array.from(doc.querySelectorAll('[data-testid="product-detail-book-about-details"] a[href*="fcsearchfield=imprint" i]')),
                   authors: Array.from(b.querySelectorAll('a[href*="/author/"]')),
                   title: b.querySelector('h1')
                 })
@@ -192,15 +193,15 @@
           };
         }
 
-        // 搜尋頁與列表頁
+        // 搜尋頁與列表頁；作者頁仍是舊版版面（.contributor-name、h2.title）。書籍資料中沒有出版單位
         return {
           blocks: [
             {
               selector: '[data-ratunit="item"]',
               elements: (b) => ({
                 publishers: [],
-                authors: Array.from(b.querySelectorAll('[data-testid="authors"] a[data-testid="book-attribute-link"]')),
-                title: b.querySelector('a[data-testid="title"]')
+                authors: Array.from(b.querySelectorAll('[data-testid="authors"] a[data-testid="book-attribute-link"], a.contributor-name')),
+                title: b.querySelector('a[data-testid="title"], h2.title a')
               })
             }
           ]

@@ -44,13 +44,13 @@ window.TEH = window.TEH || {};
             let isAnyBlacklisted = false;
             if (els.publishers) {
               els.publishers.forEach(el => {
-                const text = el.innerText.trim();
+                const text = el.textContent.trim();
                 if (applyStyles(el, text, 'publisher')) isAnyBlacklisted = true;
               });
             }
             if (els.authors) {
               els.authors.forEach(el => {
-                const text = el.innerText.trim();
+                const text = el.textContent.trim();
                 if (applyStyles(el, text, 'author')) isAnyBlacklisted = true;
               });
             }

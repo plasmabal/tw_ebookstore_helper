@@ -4,6 +4,7 @@ All notable changes to this project will be documented in this file.
 
 ## [Upcoming Version]
 ### Added
+* **Kobo 出版社名單與作者頁**：Kobo 書籍頁現在會標記黑名單與優良名單中的出版社（比對「出版單位」），作者頁的書籍列表也會標記作者與書名。
 
 ### Changed
 * **待購清單可儲存更多備註**：以往全部備註合計只能存約 8 KB，現在改為每本書 8 KB、最多 490 本（所有資料合計 100 KB）。空間已滿時會提示並保留輸入內容，不再自動清除較早離開清單的書籍。
