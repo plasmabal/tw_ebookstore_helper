@@ -100,6 +100,32 @@ async function openManagement(browser, { sync = {}, local = {}, waitForInit = tr
 const getLocal = (page) => page.evaluate(() => chrome.storage.local.get(null));
 const getSync = (page, keys = null) => page.evaluate((k) => chrome.storage.sync.get(k), keys);
 
+const BOOK_FIELDS = { wishlistRemarks: 'n', wishlistTags: 't', wishlistRemovedAt: 'r' };
+
+/** 將 { wishlistRemarks, wishlistTags, wishlistRemovedAt, ... } 轉為每本書一個 key 的儲存格式，供設定初始資料 */
+function toBooks({ wishlistRemarks, wishlistTags, wishlistRemovedAt, ...others } = {}) {
+  const maps = { wishlistRemarks, wishlistTags, wishlistRemovedAt };
+  const result = { ...others };
+  Object.entries(BOOK_FIELDS).forEach(([key, field]) => {
+    result[key] = {}; // 舊 key 保留空物件
+    Object.entries(maps[key] || {}).forEach(([id, value]) => {
+      result[`wb_${id}`] = { ...result[`wb_${id}`], [field]: value };
+    });
+  });
+  return result;
+}
+
+/** toBooks 的反向：讀取 sync 並還原成三個物件。只看新格式，尚未搬移的資料不會出現 */
+async function getData(page) {
+  const sync = await getSync(page);
+  const isBook = (key) => key.startsWith('wb_');
+  const books = Object.entries(sync).filter(([key]) => isBook(key));
+  const maps = Object.entries(BOOK_FIELDS).map(([key, field]) => [key, Object.fromEntries(
+    books.filter(([, record]) => field in record).map(([id, record]) => [id.slice(3), record[field]])
+  )]);
+  return { ...Object.fromEntries(Object.entries(sync).filter(([key]) => !isBook(key))), ...Object.fromEntries(maps) };
+}
+
 /** 重複執行 check 直到回傳 truthy；逾時則拋錯。取代固定秒數的等待。 */
 async function waitUntil(check, message = '條件未成立', timeout = 5000) {
   const deadline = Date.now() + timeout;
@@ -116,6 +142,11 @@ const waitForSync = (page, predicate) => waitUntil(async () => {
   const data = await getSync(page);
   return predicate(data) && data;
 }, 'storage 未達到預期狀態');
+
+const waitForData = (page, predicate) => waitUntil(async () => {
+  const data = await getData(page);
+  return predicate(data) && data;
+}, '待購清單資料未達到預期狀態');
 
 const sleep = (ms) => new Promise(resolve => setTimeout(resolve, ms));
 
@@ -159,5 +190,5 @@ function useBrowser() {
 }
 
 module.exports = {
-  useBrowser, getSync, getLocal, waitUntil, waitForSync, settle, clickByText, textsOf, retype
+  useBrowser, getSync, getLocal, getData, toBooks, waitUntil, waitForSync, waitForData, settle, clickByText, textsOf, retype
 };

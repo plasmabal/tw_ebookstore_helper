@@ -1,4 +1,4 @@
-const { useBrowser, getSync, getLocal, waitUntil, waitForSync, textsOf, retype } = require('./harness');
+const { useBrowser, getSync, getLocal, getData, waitUntil, waitForSync, waitForData, settle, textsOf, retype } = require('./harness');
 
 const { openSite, openManagement } = useBrowser();
 
@@ -22,7 +22,8 @@ describe.each([
     };
     const page = await open({ local });
     await waitUntil(() => isMigrated(page), '未標記為完成');
-    expect(await getSync(page)).toMatchObject(local);
+    expect(await getData(page)).toMatchObject(local);
+    expect(await getSync(page)).toMatchObject({ wb_1: { n: '本機備註' }, wishlistRemarks: {}, wishlistTags: {}, wishlistRemovedAt: {} });
   });
 
   test('與 sync 已有的資料逐筆合併，同一筆以 sync 為準', async () => {
@@ -31,7 +32,7 @@ describe.each([
       local: { authorBlacklist: [entry('作者', '舊備註'), entry('本機作者')], wishlistTags: { '1': ['a'] }, wishlistRemarks: { '1': '舊', '2': 'b' } }
     });
     await waitUntil(() => isMigrated(page), '未標記為完成');
-    const data = await getSync(page);
+    const data = await getData(page);
     expect(data.authorBlacklist).toEqual([entry('作者', '新備註'), entry('本機作者')]);
     expect(data.wishlistTags).toEqual({ '1': ['a'] }); // 新裝置會先寫入空的 wishlistTags，不可因此略過
     expect(data.wishlistRemarks).toEqual({ '1': '新', '2': 'b' });
@@ -40,10 +41,11 @@ describe.each([
   test('部分資料放不進 sync 時，其餘照常搬移，且不標記完成以便重試', async () => {
     const local = { authorBlacklist: OVERSIZED, publisherBlacklist: [entry('出版社')], wishlistTags: { '1': ['a'] } };
     const page = await open({ local });
-    await waitUntil(async () => (await getSync(page)).wishlistTags, '其餘資料未搬移');
     await waitUntil(async () => (await getSync(page)).publisherBlacklist, '其餘資料未搬移');
 
-    expect(await getSync(page)).toEqual({ publisherBlacklist: local.publisherBlacklist, wishlistTags: local.wishlistTags });
+    expect(await getData(page)).toEqual({
+      publisherBlacklist: local.publisherBlacklist, wishlistRemarks: {}, wishlistTags: local.wishlistTags, wishlistRemovedAt: {}
+    });
     const after = await getLocal(page);
     expect(after).toMatchObject(local);
     expect(after.localToSyncMigrated).toBeUndefined();
@@ -63,15 +65,33 @@ describe.each([
       sync:  { schemaVersion: '0.2.0', wishlistTags: {}, authorBlacklist: [] },
       local: { localToSyncMigrated: true, wishlistRemarks: { '1': '救回的備註' }, authorBlacklist: [entry('已刪除的作者')] }
     });
-    const data = await waitForSync(page, d => d.wishlistRemarks);
+    const data = await waitForData(page, d => d.wishlistRemarks['1']);
     expect(data.wishlistRemarks).toEqual({ '1': '救回的備註' });
     expect(data.authorBlacklist).toEqual([]);
     await waitUntil(() => isMigrated(page), '未標記為完成');
   });
+
+  test('名單需要重新搬移時，過期的備註不會復活', async () => {
+    const sync = { schemaVersion: '0.2.0', wishlistRemarks: {}, wishlistTags: {}, wishlistRemovedAt: {}, wb_1: { n: '新備註' } };
+    const local = { localToSyncMigrated: true, authorBlacklist: OVERSIZED, wishlistRemarks: { '1': '舊', '2': '已刪除' } };
+    const first = await open({ sync, local });
+    await waitUntil(async () => (await getLocal(first)).localToSyncMigratedKeys, '未重新搬移');
+    const second = await open({ sync: await getSync(first), local: await getLocal(first) });
+    await new Promise(r => setTimeout(r, 300)); // 驗證「不應發生」，需固定等待
+    expect((await getData(second)).wishlistRemarks).toEqual({ '1': '新備註' });
+  });
+
+  test('舊格式轉換後，舊版裝置寫入的內容立即併入', async () => {
+    const page = await open({ sync: { schemaVersion: '0.2.0', wishlistRemarks: { '1': '甲' }, wishlistTags: { '1': ['a'] } } });
+    await waitForSync(page, d => d.wb_1);
+    await page.evaluate(() => chrome.storage.sync.applyRemote({ wishlistRemarks: { '1': '甲', '2': '舊版新增' } }));
+    const sync = await waitForSync(page, d => d.wb_2);
+    expect(sync).toMatchObject({ wb_1: { n: '甲', t: ['a'] }, wb_2: { n: '舊版新增' }, wishlistRemarks: {}, wishlistTags: {} });
+  });
 });
 
-test('設定頁：搬移未完成時不執行 schema 遷移，避免寫入空的 wishlistTags 擋住重試', async () => {
-  const local = { wishlistTags: { '1': ['x'.repeat(9000)] }, publisherBlacklist: [entry('出版社')] };
+test('設定頁：名單搬移未完成時不執行 schema 遷移', async () => {
+  const local = { authorBlacklist: OVERSIZED, publisherBlacklist: [entry('出版社')] };
   const page = await openManagement({ local, waitForInit: false });
   await page.waitForSelector('#pub-list .item-name', { timeout: 5000 });
   expect(await getSync(page)).toEqual({ publisherBlacklist: local.publisherBlacklist });
@@ -105,9 +125,10 @@ describe('舊資料超過 8KB、仍有部分留在本機時', () => {
     await page.waitForSelector(EDITOR, { hidden: true, timeout: 5000 });
   };
 
-  test('書店頁面：編輯與移除只影響該書，重新載入後其餘備註仍在', async () => {
+  test('書店頁面：全部備註一次搬完，編輯與移除只影響該書', async () => {
     const page = await openWishlist({ local: { wishlistRemarks: remarks } });
     await waitForRemarks(page, ['備註甲', '備註乙']);
+    expect((await getData(page)).wishlistRemarks).toEqual(remarks);
     await editFirst(page, '改過');
     await waitForRemarks(page, ['改過', '備註乙']);
 
@@ -118,20 +139,7 @@ describe('舊資料超過 8KB、仍有部分留在本機時', () => {
 
     const page3 = await reopen(page2, openWishlist);
     await waitForRemarks(page3, ['', '備註乙']);
-    const kept = { ...(await getLocal(page3)).wishlistRemarks, ...(await getSync(page3)).wishlistRemarks };
-    expect(kept).toEqual({ ...filler, '67890': '備註乙' });
-  });
-
-  test('書店頁面：縮減到放得下後完成搬移，刪除的備註不會復活', async () => {
-    const page = await openWishlist({ local: { wishlistRemarks: { '12345': 'x'.repeat(5000), '67890': 'y'.repeat(5000) } } });
-    await waitUntil(async () => (await shownRemarks(page))[0], '備註未顯示');
-    await page.click('li.cart-list-item .btn-remove');
-    const expected = { '67890': 'y'.repeat(5000) };
-    expect((await waitForSync(page, d => d.wishlistRemarks)).wishlistRemarks).toEqual(expected);
-
-    const page2 = await reopen(page, openWishlist);
-    await waitUntil(async () => (await getLocal(page2)).localToSyncMigrated, '未標記為完成');
-    expect((await getSync(page2)).wishlistRemarks).toEqual(expected);
+    expect((await getData(page3)).wishlistRemarks).toEqual({ ...filler, '67890': '備註乙' });
   });
 
   test('設定頁：顯示完整名單與提示，新增、刪除後重新載入都不遺失', async () => {
@@ -173,4 +181,34 @@ describe('舊資料超過 8KB、仍有部分留在本機時', () => {
     await waitUntil(async () => (await textsOf(page, '#author-list .item-name')).join() === '還原', '名單未還原');
     expect(await page.evaluate(() => window.TEH.getLeftovers(['authorBlacklist']))).toEqual({});
   });
+});
+
+describe('首次搬移的提示', () => {
+  const sync = { schemaVersion: '0.2.0', wishlistRemarks: { '1': '甲' } };
+  const openStore = (options) => openSite({ ...options, url: 'https://readmoo.com/contributor/1', html: '<h1>作者</h1>' });
+
+  test('書店頁面顯示一次，重新載入後不再顯示', async () => {
+    const page = await openStore({ sync });
+    await page.waitForSelector('.teh-toast', { timeout: 5000 });
+    expect((await textsOf(page, '.teh-toast')).join()).toContain('備註格式已更新');
+
+    const page2 = await openStore({ sync: await getSync(page), local: await getLocal(page) });
+    await settle();
+    expect(await page2.$('.teh-toast')).toBeNull();
+  });
+
+  test('設定頁顯示提示；沒有舊資料時不顯示', async () => {
+    const page = await openManagement({ sync });
+    await page.waitForSelector('#migration-notice:not([hidden])', { timeout: 5000 });
+    const page2 = await openManagement({ sync: { schemaVersion: '0.2.0' } });
+    expect(await page2.$eval('#migration-notice', el => el.hidden)).toBe(true);
+  });
+});
+
+test('readSync 與 writeSync 拒絕舊格式的書籍 key', async () => {
+  const page = await openManagement();
+  const errors = await page.evaluate(() => Promise.all([
+    window.TEH.readSync(['wishlistRemarks']), window.TEH.writeSync({ wishlistTags: {} })
+  ].map(p => p.then(() => null, e => e.name))));
+  expect(errors).toEqual(['TypeError', 'TypeError']);
 });

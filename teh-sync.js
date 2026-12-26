@@ -3,11 +3,12 @@
 // 舊版資料存於 chrome.storage.local。大多能一次搬到 sync；超過單一 key 上限而放不下的
 // 部分留在 local，讀取時與 sync 合併，之後縮減到放得下時才完成搬移。
 // 因此讀寫使用者資料一律透過 readSync／writeSync，不要直接使用 chrome.storage.sync。
+// 待購清單的備註與標籤除外，一律使用 teh-books.js 的 readBooks／updateBooks。
 window.TEH = window.TEH || {};
 
 (function() {
   const { local, sync } = chrome.storage;
-  const { SYNC_KEYS, MIGRATE_KEYS } = window.TEH;
+  const { SYNC_KEYS, MIGRATE_KEYS, LEGACY_BOOK_KEYS } = window.TEH;
   const MAX_ITEM_BYTES = 8192; // chrome.storage.sync 的 QUOTA_BYTES_PER_ITEM
 
   const isMap = (v) => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -47,7 +48,12 @@ window.TEH = window.TEH || {};
       .map(key => [key, data[key]]));
   }
 
+  function rejectBookKeys(keys) {
+    if (keys.some(key => LEGACY_BOOK_KEYS.includes(key))) throw new TypeError('Use readBooks/updateBooks for wishlist data');
+  }
+
   async function readSync(keys) {
+    rejectBookKeys(keys);
     const [synced, leftovers] = [await sync.get(keys), await getLeftovers(keys)];
     Object.keys(leftovers).forEach(key => { synced[key] = mergeEntries(synced[key], leftovers[key]); });
     return synced;
@@ -61,6 +67,7 @@ window.TEH = window.TEH || {};
 
   /** 寫入 readSync 讀出後修改的完整內容。需在 withSyncLock 內呼叫；超過配額時 reject 且不更動資料。 */
   async function writeSync(updates) {
+    rejectBookKeys(Object.keys(updates));
     const leftovers = await getLeftovers(Object.keys(updates));
     const keys = Object.keys(leftovers);
     if (keys.length === 0) return sync.set(updates);
@@ -86,6 +93,7 @@ window.TEH = window.TEH || {};
   /**
    * 將 local 的舊資料搬移到 sync，與 sync 已有的資料逐筆合併。
    * 逐 key 寫入，單一 key 放不下時不影響其他 key；全部完成才設定 localToSyncMigrated。
+   * 書籍資料也依此標記判斷，須先搬移，因此頁面一律呼叫 teh-books.js 的 migrateStorage。
    *
    * @returns {Promise<object>} 未能搬移的資料（{} 代表搬移已完成）
    */
@@ -100,7 +108,8 @@ window.TEH = window.TEH || {};
       if (lost.length === 0) return {};
       await local.set({
         localToSyncMigrated: false,
-        localToSyncMigratedKeys: MIGRATE_KEYS.filter(key => !lost.includes(key))
+        // 書籍資料已由 teh-books.js 處理；一併列入，否則過期的內容會被當成尚未搬移
+        localToSyncMigratedKeys: [...MIGRATE_KEYS, ...LEGACY_BOOK_KEYS].filter(key => !lost.includes(key))
       });
     }
 
@@ -149,6 +158,6 @@ window.TEH = window.TEH || {};
 
   Object.assign(window.TEH, {
     migrateLocalToSync, getLeftovers, readSync, writeSync, markMigrated,
-    withSyncLock, onDataChanged, isQuotaError, fitsSyncItem
+    withSyncLock, onDataChanged, isQuotaError
   });
 })();

@@ -448,7 +448,6 @@ window.TEH = window.TEH || {};
     handleButton:     handleBookPageWishlistButton,
     inject:           injectWishlistRemarks,
     injectDetailNote: injectBookDetailNote,
-    resetReconcile,
-    getCurrentIds
+    resetReconcile
   };
 })();

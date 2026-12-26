@@ -29,11 +29,11 @@ describe('擴充功能 smoke test', () => {
     const waitForRemark = (text) => page.waitForFunction(
       (t) => document.querySelector('.teh-wishlist-remark-text')?.textContent === t, { timeout: 5000 }, text
     );
-    await waitForRemark('初始備註');
+    await waitForRemark('初始備註'); // 舊格式的資料會搬移後顯示
     expect(await page.$$eval('.teh-best-price-hint', els => els.map(el => el.textContent)))
       .toEqual(['↳ 75折: 224', '↳ -50: 100']);
 
-    await setStorage({ wishlistRemarks: { '11111': '其他分頁的更新' } });
+    await setStorage({ wb_11111: { n: '其他分頁的更新' } });
     await waitForRemark('其他分頁的更新');
 
     // 從頁面編輯並儲存（驗證 Web Locks 在 content script 環境可用）

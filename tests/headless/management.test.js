@@ -1,5 +1,5 @@
 const testData = require('../testData.json');
-const { useBrowser, getSync, waitUntil, waitForSync, textsOf, retype } = require('./harness');
+const { useBrowser, getSync, getData, toBooks, waitUntil, waitForSync, waitForData, textsOf, retype } = require('./harness');
 
 const { openManagement } = useBrowser();
 
@@ -326,7 +326,7 @@ describe('待購清單標籤管理', () => {
     wishlistTags: { '12345': ['小說', '想買'], '67890': ['小說'] },
     wishlistTagTemplates: ['奇幻', '想買']
   };
-  const open = () => openTagManager(SEED, 'section-wishlist-tags');
+  const open = () => openTagManager(toBooks(SEED), 'section-wishlist-tags');
 
   test('使用中的標籤依數量排在前面，常用標籤顯示 (0 本) 且不重複', async () => {
     const page = await open();
@@ -336,7 +336,7 @@ describe('待購清單標籤管理', () => {
   test('重命名會同步更新書籍與常用標籤', async () => {
     const page = await open();
     await renameTag(page, MANAGER, '想買', '必買');
-    const data = await waitForSync(page, d => d.wishlistTags['12345'].includes('必買'));
+    const data = await waitForData(page, d => d.wishlistTags['12345'].includes('必買'));
 
     expect(data.wishlistTags).toEqual({ '12345': ['小說', '必買'], '67890': ['小說'] });
     expect(data.wishlistTagTemplates).toEqual(['奇幻', '必買']);
@@ -345,14 +345,14 @@ describe('待購清單標籤管理', () => {
   test('刪除使用中的標籤，書籍沒有標籤時移除該筆資料', async () => {
     const page = await open();
     await deleteTag(page, MANAGER, '小說');
-    const data = await waitForSync(page, d => !('67890' in d.wishlistTags));
+    const data = await waitForData(page, d => !('67890' in d.wishlistTags));
     expect(data.wishlistTags).toEqual({ '12345': ['想買'] });
   });
 
   test('刪除常用標籤', async () => {
     const page = await open();
     await deleteTag(page, MANAGER, '奇幻');
-    const data = await waitForSync(page, d => !d.wishlistTagTemplates.includes('奇幻'));
+    const data = await waitForData(page, d => !d.wishlistTagTemplates.includes('奇幻'));
     expect(data.wishlistTagTemplates).toEqual(['想買']);
     expect(data.wishlistTags).toEqual(SEED.wishlistTags);
   });
@@ -361,7 +361,7 @@ describe('待購清單標籤管理', () => {
 describe('備份與還原', () => {
   test('匯出包含所有名單、備註與標籤', async () => {
     const sync = { ...testData, wishlistRemarks: { '1': '備註' }, wishlistTags: { '1': ['a'] }, wishlistTagTemplates: ['b'] };
-    const page = await openManagement({ sync });
+    const page = await openManagement({ sync: toBooks(sync) });
     await openSection(page, 'section-system');
     await page.evaluate(() => {
       URL.createObjectURL = (blob) => { window.exportedBlob = blob; return 'blob:test'; };
@@ -421,12 +421,35 @@ describe('備份與還原', () => {
   });
 
   test('匯入後清除「離開清單」標記，避免還原的備註立即到期', async () => {
-    const page = await openManagement({ sync: { ...testData, wishlistRemovedAt: { '1': 1 } } });
+    const page = await openManagement({
+      sync: toBooks({ ...testData, wishlistRemarks: { '1': '舊' }, wishlistTags: { '2': ['a'] }, wishlistRemovedAt: { '1': 1, '2': 1 } })
+    });
     await importText(page, JSON.stringify({ wishlistRemarks: { '1': '還原的備註' } }));
     await waitUntil(() => page.dialogs.length === 2, '成功訊息未出現');
-    const data = await getSync(page);
+    const data = await getData(page);
     expect(data.wishlistRemarks).toEqual({ '1': '還原的備註' });
     expect(data.wishlistRemovedAt).toEqual({});
+  });
+
+  test('只覆蓋備份中有的項目；不在備份中的書清除該項目', async () => {
+    const page = await openManagement({
+      sync: toBooks({ ...testData, wishlistRemarks: { '1': 'a', '2': 'b' }, wishlistTags: { '1': ['x'], '3': ['y'] }, wishlistTagTemplates: ['z'] })
+    });
+    await importText(page, JSON.stringify({ wishlistRemarks: { '2': '新', '4': 'd' } }));
+    await waitUntil(() => page.dialogs.length === 2, '成功訊息未出現');
+    expect(await getData(page)).toMatchObject({
+      ...testData, wishlistRemarks: { '2': '新', '4': 'd' }, wishlistTags: { '1': ['x'], '3': ['y'] }, wishlistTagTemplates: ['z']
+    });
+    expect((await getData(page)).wishlistRemarks).toEqual({ '2': '新', '4': 'd' });
+  });
+
+  test('可匯入 490 本書並完整取代既有的 490 本', async () => {
+    const books = (offset) => Object.fromEntries(Array.from({ length: 490 }, (_, i) => [String(offset + i), '備註'.repeat(15)]));
+    const page = await openManagement({ sync: toBooks({ schemaVersion: '0.2.0', wishlistRemarks: books(1000) }) });
+    await importText(page, JSON.stringify({ wishlistRemarks: books(5000), wishlistTags: {} }));
+    await waitUntil(() => page.dialogs.length === 2, '成功訊息未出現');
+    expect(page.dialogs[1]).toContain('成功');
+    expect((await getData(page)).wishlistRemarks).toEqual(books(5000));
   });
 
   test('匯入資料超過單項 8KB 時，錯誤訊息說明實際原因且不寫入', async () => {
@@ -480,7 +503,7 @@ describe('資料遷移', () => {
     });
     const data = await getSync(page);
     expect(data.publisherBlacklist).toEqual([{ name: '舊格式出版社', note: '測試', tags: [] }]);
-    expect(data.wishlistTags).toEqual({});
+    expect(data).not.toHaveProperty('wishlistTags'); // 舊 key 只由 updateBooks 寫入
     expect(data.schemaVersion).toBe('0.2.0');
     expect(await namesIn(page, 'pub-list')).toEqual(['舊格式出版社']);
   });

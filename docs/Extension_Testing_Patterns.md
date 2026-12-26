@@ -183,6 +183,7 @@ describe('...', () => {
 - fixture 不會隨網站改版更新，selector 是否仍有效須由 `e2e` 組或手動確認。
 
 **撰寫原則**：
-- 等待具體結果（`waitForSelector`、`waitUntil`、`waitForSync`），不用固定秒數；只有「某事不應發生」才用 `settle()`。
+- 待購清單的備註與標籤是每本書一個 key：初始資料用 `toBooks()` 產生，讀取用 `getData`、等待用 `waitForData`，不直接拼湊 `wb_` key。只有測試搬移時才使用舊格式。
+- 等待具體結果（`waitForSelector`、`waitUntil`、`waitForSync`、`waitForData`），不用固定秒數；只有「某事不應發生」才用 `settle()`。
 - 斷言要限定範圍。不要對整頁 `page.content()` 用 `toContain`，隱藏區塊或靜態文字會讓測試永遠通過。
 - 新增測試後，依「快速開始」的步驟確認測試真的有效。

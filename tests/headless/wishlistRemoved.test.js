@@ -1,4 +1,4 @@
-const { useBrowser, waitUntil, waitForSync, textsOf } = require('./harness');
+const { useBrowser, waitUntil, waitForData, toBooks, textsOf } = require('./harness');
 
 const { openSite } = useBrowser();
 
@@ -11,7 +11,7 @@ const bookHtml = (id) => `
   </li>`;
 
 // fixture 內有兩本書：12345、67890
-const openWishlist = (sync) => openSite({ url: WISHLIST_URL, fixture: 'wishlist.html', sync });
+const openWishlist = (sync) => openSite({ url: WISHLIST_URL, fixture: 'wishlist.html', sync: toBooks(sync) });
 
 describe('離開待購清單的書籍', () => {
   test('離開清單的書籍只標記時間，資料保留，且其標籤不列入篩選列', async () => {
@@ -20,7 +20,7 @@ describe('離開待購清單的書籍', () => {
       wishlistTags:    { '12345': ['奇幻'], '99999': ['舊標籤'] }
     };
     const page = await openWishlist(sync);
-    const data = await waitForSync(page, d => d.wishlistRemovedAt);
+    const data = await waitForData(page, d => '99999' in d.wishlistRemovedAt);
 
     expect(Object.keys(data.wishlistRemovedAt)).toEqual(['99999']);
     expect(Math.abs(Date.now() - data.wishlistRemovedAt['99999'])).toBeLessThan(10000);
@@ -33,12 +33,12 @@ describe('離開待購清單的書籍', () => {
     const page = await openSite({
       url: WISHLIST_URL,
       html: `<ul class="cart-list-item-list">${bookHtml('1')}</ul>`,
-      sync: { wishlistRemarks: { '1': 'a', '2': '慢載入的書' } }
+      sync: toBooks({ wishlistRemarks: { '1': 'a', '2': '慢載入的書' } })
     });
-    await waitForSync(page, d => d.wishlistRemovedAt?.['2']);
+    await waitForData(page, d => d.wishlistRemovedAt['2']);
 
     await page.evaluate(html => document.querySelector('ul').insertAdjacentHTML('beforeend', html), bookHtml('2'));
-    const data = await waitForSync(page, d => !d.wishlistRemovedAt['2']);
+    const data = await waitForData(page, d => !d.wishlistRemovedAt['2']);
     expect(data.wishlistRemarks).toEqual({ '1': 'a', '2': '慢載入的書' });
   });
 });

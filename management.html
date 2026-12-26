@@ -60,9 +60,13 @@
 
     <!-- 主要內容區 -->
     <main class="main-content">
-      <p id="local-data-notice" class="local-data-notice" hidden>
-        ⚠️ 部分資料超過同步空間上限（每份名單、全部備註、全部標籤各 8 KB），目前只存在這台裝置。請先匯出備份；刪減到上限以下後會自動同步。
+      <p id="migration-notice" class="local-data-notice" hidden>
+        ℹ️ 待購清單的備註格式已更新。其他裝置更新擴充功能前會看不到備註，請先更新再編輯。
       </p>
+      <p id="local-data-notice" class="local-data-notice" hidden>
+        ⚠️ 部分名單超過同步空間上限（每份名單 8 KB，所有資料合計 100 KB），目前只存在這台裝置。請先匯出備份；刪減到上限以下後會自動同步。
+      </p>
+      <p id="unsynced-books-notice" class="local-data-notice" hidden></p>
       <!-- 出版社黑名單 -->
       <section id="section-pub-black" class="config-section active">
         <header class="section-header">
@@ -193,6 +197,7 @@
 
   <script src="teh-constants.js"></script>
   <script src="teh-sync.js"></script>
+  <script src="teh-books.js"></script>
   <script src="teh-chip-input.js"></script>
   <script src="management.js"></script>
 </body>

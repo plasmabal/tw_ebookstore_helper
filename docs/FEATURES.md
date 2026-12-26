@@ -104,7 +104,7 @@
 - 浮窗包含：多行文字備註欄、tag chip 輸入框（支援 autocomplete）、儲存／取消按鈕
 - 若此 bookId 已有備註，預填現有內容
 - 「取消」：關閉浮窗，不儲存
-- 「儲存」：寫入 `chrome.storage.sync`（`wishlistRemarks`、`wishlistTags`），**成功後**才關閉浮窗；寫入失敗（如超過單 key 8KB 配額）時顯示錯誤 toast（`.teh-toast`）、保留浮窗與輸入內容，且 cache 不更新；擴充功能更新後的舊分頁無法寫入，會提示重新整理頁面
+- 「儲存」：寫入該書的資料（格式與容量見 3.4），**成功後**才關閉浮窗；寫入失敗（單則過長或空間已滿，訊息會分別說明）時顯示錯誤 toast（`.teh-toast`）、保留浮窗與輸入內容，且 cache 不更新；擴充功能更新後的舊分頁無法寫入，會提示重新整理頁面
 
 **從已加入改成移除時**：
 - 點擊按鈕時若按鈕為 active（即移除書籍），**不清除**備註與標籤
@@ -170,17 +170,30 @@
 **移除書籍時**：
 - 監聽每個條目的 `.btn-remove` 按鈕，點擊時自動清除該 bookId 的備註與標籤
 - 備註與標籤的寫入會排隊依序執行（`withSyncLock`），連續移除多本書時每一本都會生效
+- 空間已滿而無法保留獨有標籤時，仍會刪除書籍，否則使用者無法清出空間
 
 **離開清單的書籍（保留 30 天）**：
 - 書單維持不變達 2 秒後，比對清單中的 bookId 與已儲存的備註／標籤；書單之後若再變動（如較晚載入），會重新比對
-- 不在清單中的書籍：於 `wishlistRemovedAt` 記錄時間（`{ bookId: ms }`），備註與標籤**保留**；滿 **30 天**才刪除，其獨有標籤轉存至 `wishlistTagTemplates`
+- 不在清單中的書籍：於該書的 `r` 欄位記錄時間（ms），備註與標籤**保留**；滿 **30 天**才刪除，其獨有標籤轉存至 `wishlistTagTemplates`
 - 刪除逾期資料前，書單需維持不變達 8 秒，避免誤刪較晚載入的書籍
-- **空間不足時提前清除**：儲存備註或標籤超過 8 KB 時，從最早離開清單的書籍開始清除，直到放得下，並以 toast 告知本數；目前清單中與正在編輯的書籍不會被清除。清完仍放不下時不清除任何資料，顯示儲存失敗
+- 空間不足時不會提前清除：拒絕新增並提示，由使用者決定刪除哪些
 - 書籍重新出現在清單中，或在詳情頁點擊加入待購清單：取消標記
 - 編輯該書備註：取消標記，保留期限重新計算
 - 保留期間：書籍詳情頁仍顯示備註；標籤仍出現在 autocomplete，但不列入篩選列；標籤管理頁的本數仍計入
 - **防呆**：若掃描到的條目一個 bookId 都取不到（如站方 DOM 改版導致 selector 失效），不標記也不刪除
-- `wishlistRemovedAt` 不納入備份；匯入備份時會清空
+- 離開時間不納入備份；匯入備份時會清除所有書的離開時間
+
+### 3.4 儲存格式與容量
+
+設計與取捨見 `plans/storage-capacity.md`。讀寫一律透過 `teh-books.js` 的 `readBooks`／`updateBooks`。
+
+- 每本書一個 key：`wb_<bookId>`，內容為 `{ n: 備註, t: [標籤], r: 離開清單的時間 }`，沒有的欄位省略；備註與標籤都沒有時移除 key
+- **容量**：每本書 8 KB，最多 490 本，所有資料（含名單與設定）合計 100 KB
+- **放不下時不儲存**：既有資料不變、保留輸入內容並提示原因；縮短、刪除與標記離開不受影響
+- **舊格式**（0.6.0 以前的 `wishlistRemarks`、`wishlistTags`、`wishlistRemovedAt`）：頁面載入時自動搬移，舊 key 保留 `{}`。搬移前的內容存於 `chrome.storage.local` 的 `wishlistBeforeV3`
+- 首次搬移後提示一次（書店頁面為 toast，設定頁為 `#migration-notice`）：其他裝置更新前會看不到備註，請先更新再編輯
+- **舊版裝置寫入的內容**：立即併入。備註不同時兩份都保留（舊版的接在後面），標籤取聯集
+- **放不下的舊資料**：留在原處，照常顯示、可刪除，縮短後即可儲存；有空間後的下一次載入會繼續搬移。設定頁以 `#unsynced-books-notice` 顯示本數
 
 ---
 
@@ -215,11 +228,10 @@
 ### 4.3 標籤管理（待購清單標籤）
 
 - 合併顯示兩個來源的 tag：
-  - **有書籍使用的 tag**：從 `wishlistTags` 統計書籍數，依數量降序排列，顯示 `X 本`
+  - **有書籍使用的 tag**：從所有書籍的標籤統計本數，依數量降序排列，顯示 `X 本`
   - **已儲存的 template tag**（`wishlistTagTemplates`，目前無書籍）：依字母順序排在下方，顯示 `(0 本)`；與有書籍的 tag 之間加分隔線
-- 同一 tag 若同時在 `wishlistTags` 和 `wishlistTagTemplates`，只顯示一次（以有書籍的版本為主）
-- **重命名**：同步更新 `wishlistTags` 所有書籍與 `wishlistTagTemplates`
-- **刪除**：同步從 `wishlistTags` 所有書籍與 `wishlistTagTemplates` 移除
+- 同一 tag 若同時有書籍使用、又在 `wishlistTagTemplates`，只顯示一次（以有書籍的版本為主）
+- **重命名**、**刪除**：同步更新所有含有該標籤的書籍與 `wishlistTagTemplates`；不含該標籤的書籍不寫入
 
 **wishlistTagTemplates 的生命週期**：
 - **轉存**：當書籍離開待購清單（使用者點「移除」，或離開清單滿 30 天），若該書的 tag 已無其他書籍使用，自動加入 `wishlistTagTemplates`
@@ -230,38 +242,41 @@
 
 **匯出**：
 - 下載 `teh_backup_YYYYMMDD_HHMM.json`（本地時區）
-- 包含：四個清單、`wishlistRemarks`、`wishlistTags`、`wishlistTagTemplates`、`schemaVersion`
+- 包含：四個清單、`wishlistRemarks`、`wishlistTags`、`wishlistTagTemplates`、`schemaVersion`。備註與標籤沿用 0.6.0 以前的格式（`{ bookId: 內容 }`），並包含尚未搬移的書，新舊版的備份檔可互相匯入（舊版仍受備註與標籤各 8 KB 的限制）
 
 **匯入**：
 - 接受 JSON 檔（點擊選取或拖曳至 drop zone）
 - 驗證格式：各清單須為物件陣列且 `name` 為字串、`note` 為字串（選填）、`tags` 為字串陣列（選填）；`wishlistRemarks` 須為 object 且 value 皆為字串；`wishlistTags` 須為 object 且 value 皆為字串陣列；`wishlistTagTemplates` 須為字串陣列。任何值型別不符即拒絕匯入（防止壞資料寫入 sync 後癱瘓 content script）
 - 若不含任何有效 key，顯示錯誤
 - 驗證通過後顯示 confirm 對話框，確認才覆蓋現有資料
-- 匯入後自動執行 `runMigrations()` 確保結構相容，並顯示成功 alert
+- 備份中有的項目整份覆蓋（不在備份中的書清除該項目），沒有的項目不變
+- 舊備份的名單自動補上 `tags`。放不下時在寫入前中止，不做任何變更
+- 成功後顯示 alert
 
 ### 4.5 Schema 遷移
 
 - 啟動時自動執行 `runMigrations()`
-- 0.1.0 → 0.2.0：為所有清單條目補上 `tags: []`；建立 `wishlistTags: {}`
-- 遷移寫入失敗（如超過 sync 配額）時記錄 warning 且**不更新** `schemaVersion`，下次開啟 options 頁自動重試；匯入備份後的重跑遷移亦同（匯入本身仍視為成功）
+- 0.1.0 → 0.2.0：為所有清單條目補上 `tags: []`
+- 遷移寫入失敗（如超過 sync 配額）時記錄 warning 且**不更新** `schemaVersion`，下次開啟 options 頁自動重試
 
 ### 4.6 Local → Sync 一次性遷移
 
+> 以下適用於名單與設定。待購清單的備註與標籤由 `teh-books.js` 處理（見 3.4），且須先搬移，因此頁面一律呼叫 `migrateStorage`，不直接呼叫 `migrateLocalToSync`。
+
 - 所有資料儲存於 `chrome.storage.sync`，以支援跨裝置同步（需登入同一 Chrome 帳號）
 - 首次載入（options page 或 content script）時，自動檢查 `chrome.storage.local` 中的舊資料並搬移至 `sync`（兩端共用 `teh-sync.js` 的 `migrateLocalToSync`）
-- **逐筆合併**：與 `sync` 已有的資料以 bookId／名稱／標籤逐筆合併，同一筆以 `sync` 為準。取捨：某筆若已在其他裝置刪除，但本機仍有未搬移的舊資料，會重新出現；寧可多留也不遺失
+- **逐筆合併**：與 `sync` 已有的資料以名稱／標籤逐筆合併，同一筆以 `sync` 為準。取捨：某筆若已在其他裝置刪除，但本機仍有未搬移的舊資料，會重新出現；寧可多留也不遺失
 - **逐 key 寫入**：單一 key 超過配額（單 key 8 KB、總量 100 KB）時，其他 key 照常搬移；已完成的 key 記錄於 `chrome.storage.local` 的 `localToSyncMigratedKeys`
 - 全部成功才寫入 `localToSyncMigrated: true`，後續不再讀取舊資料
 - **放不下的 key**：舊資料留在 `local`，讀取時與 `sync` 合併（`readSync`），畫面顯示完整內容。寫入時（`writeSync`）若整份已放得下就寫入 `sync` 並完成搬移；否則原本只在 `local` 的條目留在 `local`，其餘（含新增的）寫入 `sync`。options page 顯示 `#local-data-notice` 提示，並暫不執行 schema 遷移
 - **修復舊版的失敗搬移**：0.5.x 搬移失敗時仍會標記完成。已標記完成、但 `local` 有資料而 `sync` 完全沒有該 key 時，重新搬移該 key（刪除條目只會寫入空值，不會移除 key，因此不會讓已刪除的資料復活）
 - 匯入備份為整份覆蓋，匯入的 key 不再合併 `local` 的舊資料
-- 匯入時配額超限則顯示錯誤訊息
 
 ---
 
 ## 5. 跨功能行為
 
-- **即時同步**：`chrome.storage.onChanged` 監聽 `sync` namespace，儲存變更後自動重新渲染頁面上的所有功能
+- **即時同步**：`chrome.storage.onChanged` 監聽 `sync` namespace，儲存變更後自動重新渲染頁面上的所有功能；重新讀取依序執行，連續變更合併為一次
 - **跨裝置同步**：資料存於 `chrome.storage.sync`，同一 Chrome 帳號下多台裝置自動同步；Edge 等其他 Chromium 瀏覽器同樣支援，但各瀏覽器的帳號體系獨立，無法跨瀏覽器同步
 - **MutationObserver**：300ms debounce，SPA 換頁或動態載入後自動重新執行注入
 - **Hash 切換**：`hashchange` 事件觸發重新執行，並重新比對待購清單

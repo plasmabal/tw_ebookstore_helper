@@ -1,4 +1,4 @@
-const { useBrowser, getSync, waitForSync, settle, clickByText, textsOf, retype } = require('./harness');
+const { useBrowser, getData, toBooks, waitForData, settle, clickByText, textsOf, retype } = require('./harness');
 
 const WISHLIST_URL = 'https://readmoo.com/checkout/cart#wishlist';
 const item = (id) => `li.cart-list-item[data-teh-book-id="${id}"]`;
@@ -10,7 +10,7 @@ const { openSite } = useBrowser();
 
 // fixture 內有兩本書：12345、67890
 async function openWishlist(sync = {}) {
-  const page = await openSite({ url: WISHLIST_URL, fixture: 'wishlist.html', sync });
+  const page = await openSite({ url: WISHLIST_URL, fixture: 'wishlist.html', sync: toBooks(sync) });
   await page.waitForSelector(`${item('67890')} .teh-wishlist-remark-container`, { timeout: 5000 });
   return page;
 }
@@ -56,7 +56,44 @@ describe('待購清單：備註顯示與編輯', () => {
     await waitForDisplayMode(page);
 
     expect(await page.$eval(remarkOf('12345'), el => el.textContent)).toBe('新備註');
-    expect((await getSync(page)).wishlistRemarks).toEqual({ '12345': '新備註' });
+    expect((await getData(page)).wishlistRemarks).toEqual({ '12345': '新備註' });
+  });
+
+  test('儲存後立即顯示新內容，不會先閃過舊備註', async () => {
+    const page = await openWishlist({ wishlistRemarks: { '12345': '舊備註' } });
+    await startEditing(page);
+    await retype(page, EDITOR, '新備註');
+    const firstShown = await page.evaluate((selector) => new Promise(resolve => {
+      new MutationObserver(() => {
+        const el = document.querySelector(selector);
+        if (el) resolve(el.textContent);
+      }).observe(document.body, { childList: true, subtree: true });
+      document.querySelector('.teh-wishlist-edit-actions .teh-btn-save').click();
+    }), remarkOf('12345'));
+    expect(firstShown).toBe('新備註');
+  });
+
+  test('重新讀取途中又有變更時，最後顯示最新內容', async () => {
+    const page = await openWishlist({ wishlistRemarks: { '12345': '第一版' } });
+    await page.evaluate(async () => {
+      // 讓下一次讀取先取得內容、較晚才回傳，期間再變更一次
+      const { readBooks } = window.TEH;
+      const started = new Promise(resolve => {
+        window.TEH.readBooks = async () => {
+          window.TEH.readBooks = readBooks;
+          const result = await readBooks();
+          resolve();
+          await new Promise(r => setTimeout(r, 200));
+          return result;
+        };
+      });
+      await chrome.storage.sync.set({ wb_12345: { n: '第二版' } });
+      await started;
+      await chrome.storage.sync.set({ wb_12345: { n: '第三版' } });
+    });
+    await page.waitForFunction(
+      (sel) => document.querySelector(sel).textContent === '第三版', { timeout: 5000 }, remarkOf('12345')
+    );
   });
 
   test('取消編輯不更動備註', async () => {
@@ -67,7 +104,7 @@ describe('待購清單：備註顯示與編輯', () => {
     await waitForDisplayMode(page);
 
     expect(await page.$eval(remarkOf('12345'), el => el.textContent)).toBe('原始備註');
-    expect((await getSync(page)).wishlistRemarks).toEqual({ '12345': '原始備註' });
+    expect((await getData(page)).wishlistRemarks).toEqual({ '12345': '原始備註' });
   });
 
   test('備註超過 8KB 時顯示錯誤、保留編輯內容且不寫入', async () => {
@@ -77,9 +114,9 @@ describe('待購清單：備註顯示與編輯', () => {
     await save(page);
     await page.waitForSelector('.teh-toast', { timeout: 5000 });
 
-    expect(await page.$eval('.teh-toast', el => el.textContent)).toContain('超過同步儲存空間上限');
+    expect(await page.$eval('.teh-toast', el => el.textContent)).toContain('這本書的備註與標籤過長');
     expect(await page.$eval(EDITOR, el => el.value.length)).toBe(9000);
-    expect((await getSync(page)).wishlistRemarks).toEqual({ '12345': '原備註' });
+    expect((await getData(page)).wishlistRemarks).toEqual({ '12345': '原備註' });
   });
 
   test('擴充功能更新後的舊分頁：儲存時提示重新整理，並保留編輯內容', async () => {
@@ -97,10 +134,7 @@ describe('待購清單：備註顯示與編輯', () => {
     const page = await openWishlist();
     expect(await textsOf(page, '.teh-wishlist-remark-text')).toEqual(['', '']);
 
-    await page.evaluate(() => chrome.storage.sync.set({
-      wishlistRemarks: { '12345': '延遲載入備註' },
-      wishlistTags:    { '12345': ['延遲Tag'] }
-    }));
+    await page.evaluate(() => chrome.storage.sync.set({ wb_12345: { n: '延遲載入備註', t: ['延遲Tag'] } }));
     await page.waitForSelector(`${item('12345')} .teh-wishlist-tag-chip`, { timeout: 5000 });
 
     expect(await page.$eval(remarkOf('12345'), el => el.textContent)).toBe('延遲載入備註');
@@ -160,7 +194,7 @@ describe('待購清單：標籤篩選', () => {
   test('storage 更新後保留已啟用的篩選', async () => {
     const page = await openWishlist({ wishlistTags: TAGS });
     await clickTag(page, '奇幻');
-    await page.evaluate(() => chrome.storage.sync.set({ wishlistRemarks: { '12345': '新備註' } }));
+    await page.evaluate(() => chrome.storage.sync.set({ wb_12345: { n: '新備註', t: ['想買', '奇幻'] } }));
     await page.waitForFunction(
       (sel) => document.querySelector(sel).textContent === '新備註', { timeout: 5000 }, remarkOf('12345')
     );
@@ -198,7 +232,7 @@ describe('待購清單：移除書籍與常用標籤', () => {
       wishlistRemovedAt: { '12345': Date.now() - 1000 }
     });
     await page.click(`${item('12345')} .btn-remove`);
-    const data = await waitForSync(page, d => !('12345' in d.wishlistRemarks));
+    const data = await waitForData(page, d => !('12345' in d.wishlistRemarks));
 
     expect(data.wishlistTags).toEqual({ '67890': ['奇幻'] });
     expect(data.wishlistTagTemplates).toEqual(['限定']);
@@ -211,7 +245,7 @@ describe('待購清單：移除書籍與常用標籤', () => {
       wishlistTags:    { '12345': ['限定A'], '67890': ['限定B'] }
     });
     await page.$$eval('.btn-remove', buttons => buttons.forEach(b => b.click()));
-    const data = await waitForSync(page, d => (d.wishlistTagTemplates || []).length === 2);
+    const data = await waitForData(page, d => (d.wishlistTagTemplates || []).length === 2);
 
     expect(data.wishlistRemarks).toEqual({});
     expect(data.wishlistTags).toEqual({});
@@ -225,7 +259,7 @@ describe('待購清單：移除書籍與常用標籤', () => {
     await save(page);
     await waitForDisplayMode(page);
 
-    const data = await getSync(page);
+    const data = await getData(page);
     expect(data.wishlistTags).toEqual({});
     expect(data.wishlistTagTemplates || []).toEqual([]);
   });
@@ -241,7 +275,7 @@ describe('待購清單：移除書籍與常用標籤', () => {
     await save(page);
     await waitForDisplayMode(page);
 
-    const data = await getSync(page);
+    const data = await getData(page);
     expect(data.wishlistTags).toEqual({ '12345': ['奇幻'] });
     expect(data.wishlistTagTemplates).toEqual(['想買']);
   });
@@ -249,7 +283,7 @@ describe('待購清單：移除書籍與常用標籤', () => {
 
 describe('書籍詳情頁：待購備註', () => {
   const openDetail = (sync = {}) =>
-    openSite({ url: 'https://readmoo.com/book/12345', fixture: 'book_detail.html', sync });
+    openSite({ url: 'https://readmoo.com/book/12345', fixture: 'book_detail.html', sync: toBooks(sync) });
   const NOTE = '.teh-book-detail-note';
 
   test('顯示備註與標籤，頁面變動後不重複注入', async () => {
@@ -275,7 +309,7 @@ describe('書籍詳情頁：待購備註', () => {
     await page.click(`${NOTE}-edit`);
     await retype(page, '.teh-remark-popover textarea', '改過的備註');
     await page.click('.teh-remark-popover .teh-btn-save');
-    const data = await waitForSync(page, d => d.wishlistRemarks['12345'] === '改過的備註');
+    const data = await waitForData(page, d => d.wishlistRemarks['12345'] === '改過的備註');
     expect(data.wishlistRemovedAt).toEqual({});
   });
 
@@ -284,7 +318,7 @@ describe('書籍詳情頁：待購備註', () => {
     await settle();
     expect(await page.$(NOTE)).toBeNull();
 
-    await page.evaluate(() => chrome.storage.sync.set({ wishlistRemarks: { '12345': '延遲備註' } }));
+    await page.evaluate(() => chrome.storage.sync.set({ wb_12345: { n: '延遲備註' } }));
     await page.waitForSelector(NOTE, { timeout: 5000 });
     expect(await textsOf(page, `${NOTE}-text`)).toEqual(['延遲備註']);
   });
@@ -295,7 +329,7 @@ describe('書籍詳情頁：加入待購清單時填寫備註', () => {
   const openBook = (sync = {}) => openSite({
     url: 'https://readmoo.com/book/12345',
     html: '<button title="加入待購清單">待購清單</button><div role="dialog"><p id="modal">已加入</p></div><p id="outside">外部</p>',
-    sync
+    sync: toBooks(sync)
   });
   const clickAdd = async (page) => {
     await page.waitForFunction(() => document.querySelector('button[title*="待購清單"]').dataset.tehObserved, { timeout: 5000 });
@@ -309,7 +343,7 @@ describe('書籍詳情頁：加入待購清單時填寫備註', () => {
     await page.type(`${POPOVER} textarea`, '想買');
     await page.click(`${POPOVER} .teh-btn-save`);
     await page.waitForSelector(POPOVER, { hidden: true, timeout: 5000 });
-    expect((await getSync(page)).wishlistRemarks).toEqual({ '12345': '想買' });
+    expect((await getData(page)).wishlistRemarks).toEqual({ '12345': '想買' });
   });
 
   test('儲存失敗時保留浮窗與輸入內容', async () => {
@@ -333,7 +367,7 @@ describe('書籍詳情頁：加入待購清單時填寫備註', () => {
   test('重新加入清單時取消「離開清單」標記', async () => {
     const page = await openBook({ wishlistRemarks: { '12345': '之前的備註' }, wishlistRemovedAt: { '12345': 1 } });
     await clickAdd(page);
-    const data = await waitForSync(page, d => !('12345' in d.wishlistRemovedAt));
+    const data = await waitForData(page, d => !('12345' in d.wishlistRemovedAt));
     expect(data.wishlistRemarks).toEqual({ '12345': '之前的備註' });
   });
 });

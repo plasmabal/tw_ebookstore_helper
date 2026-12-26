@@ -17,12 +17,27 @@ async function updateSync(keys, buildUpdates, onSuccess) {
       return result;
     });
   } catch (e) {
-    alert(window.TEH.isQuotaError(e)
-      ? '❌ 儲存失敗：資料量超過同步儲存空間限制（每份名單 8 KB），請刪減部分條目或備註後再試。'
-      : `❌ 儲存失敗：${e.message}`);
+    alertSaveError(e, '每份名單 8 KB，所有資料合計 100 KB');
     return;
   }
   if (updates && onSuccess) onSuccess();
+}
+
+// 更新待購清單的標籤；buildChanges 的格式見 teh-books.js 的 updateBooks
+async function updateWishlist(buildChanges, onSuccess) {
+  try {
+    await window.TEH.updateBooks(buildChanges);
+  } catch (e) {
+    alertSaveError(e, '每本書的備註與標籤合計 8 KB，所有資料合計 100 KB');
+    return;
+  }
+  onSuccess();
+}
+
+function alertSaveError(error, limits) {
+  alert(window.TEH.isQuotaError(error)
+    ? `❌ 儲存失敗：資料量超過同步儲存空間限制（${limits}），請刪減部分條目或備註後再試。`
+    : `❌ 儲存失敗：${error.message}`);
 }
 
 // 在最新清單中找出畫面上的條目：優先找內容完全相同的，其次找同名的；找不到回傳 -1
@@ -63,14 +78,13 @@ navItems.forEach(item => {
 
 const MIGRATIONS = {
   '0.2.0': () => new Promise((resolve, reject) => {
-    chrome.storage.sync.get([...LIST_KEYS, 'wishlistTags'], (res) => {
+    chrome.storage.sync.get(LIST_KEYS, (res) => {
       const updates = {};
       LIST_KEYS.forEach(key => {
         if (Array.isArray(res[key])) {
           updates[key] = res[key].map(item => ({ ...item, tags: item.tags || [] }));
         }
       });
-      if (!res.wishlistTags) updates.wishlistTags = {};
       chrome.storage.sync.set(updates, () => {
         if (chrome.runtime?.lastError) reject(new Error(chrome.runtime.lastError.message));
         else resolve();
@@ -128,9 +142,19 @@ async function loadSettings() {
 
     const leftovers = await window.TEH.getLeftovers();
     document.getElementById('local-data-notice').hidden = Object.keys(leftovers).length === 0;
+    await loadWishlistNotices();
   } catch (e) {
     console.warn('TEH: failed to load settings', e);
   }
+}
+
+async function loadWishlistNotices() {
+  const { unsynced } = await window.TEH.readBooks();
+  const notice = document.getElementById('unsynced-books-notice');
+  notice.hidden = unsynced === 0;
+  notice.textContent = `⚠️ 待購清單有 ${unsynced} 本書的備註與標籤超過空間上限（每本 8 KB、最多 490 本，所有資料合計 100 KB），`
+    + '尚未轉換為新格式，可能無法同步到其他裝置。請先匯出備份；縮短或刪除部分備註後會自動處理。';
+  if (await window.TEH.takeMigrationNotice()) document.getElementById('migration-notice').hidden = false;
 }
 
 // 編輯中不重繪，避免清掉使用者正在輸入的內容
@@ -140,6 +164,7 @@ function refreshUnlessEditing() {
 
 // 其他分頁或裝置變更名單時更新畫面
 window.TEH.onDataChanged(LIST_KEYS, refreshUnlessEditing);
+window.TEH.onBooksChanged(() => loadWishlistNotices().catch(e => console.warn('TEH: failed to load notices', e)));
 
 // --- Tag Chip Input Component ---
 
@@ -371,10 +396,11 @@ async function loadWishlistTagManager() {
   const el = document.getElementById('wishlist-tag-manager');
   if (!el) return;
 
-  const res = await window.TEH.readSync(['wishlistTags', 'wishlistTagTemplates']);
+  const res = await window.TEH.readSync(['wishlistTagTemplates']);
+  const { data } = await window.TEH.readBooks();
   const tagCounts = Object.create(null); // 避免與 constructor 等內建屬性同名
-  Object.values(res.wishlistTags || {}).forEach(tags => {
-    (tags || []).forEach(tag => {
+  Object.values(data.wishlistTags).forEach(tags => {
+    tags.forEach(tag => {
       tagCounts[tag] = (tagCounts[tag] || 0) + 1;
     });
   });
@@ -569,30 +595,19 @@ function deleteListTag(tag) {
   });
 }
 
-function renameWishlistTag(oldTag, newTag) {
-  updateSync(['wishlistTags', 'wishlistTagTemplates'], (res) => {
-    const updatedTags = {};
-    Object.entries(res.wishlistTags || {}).forEach(([bookId, tags]) => {
-      updatedTags[bookId] = [...new Set((tags || []).map(t => t === oldTag ? newTag : t))];
-    });
-    const updatedTemplates = [...new Set(
-      (res.wishlistTagTemplates || []).map(t => t === oldTag ? newTag : t)
-    )];
-    return { wishlistTags: updatedTags, wishlistTagTemplates: updatedTemplates };
-  }, loadWishlistTagManager);
+// 對每本含有 tag 的書與常用標籤套用 change，其他書不寫入
+function changeWishlistTag(tag, change) {
+  return updateWishlist(({ wishlistTags, wishlistTagTemplates: templates = [] }) => ({
+    books: Object.fromEntries(Object.entries(wishlistTags)
+      .filter(([, tags]) => tags.includes(tag)).map(([bookId, tags]) => [bookId, { t: change(tags) }])),
+    other: templates.includes(tag) ? { wishlistTagTemplates: change(templates) } : {}
+  }), loadWishlistTagManager);
 }
 
-function deleteWishlistTag(tag) {
-  updateSync(['wishlistTags', 'wishlistTagTemplates'], (res) => {
-    const updatedTags = {};
-    Object.entries(res.wishlistTags || {}).forEach(([bookId, tags]) => {
-      const filtered = (tags || []).filter(t => t !== tag);
-      if (filtered.length) updatedTags[bookId] = filtered;
-    });
-    const updatedTemplates = (res.wishlistTagTemplates || []).filter(t => t !== tag);
-    return { wishlistTags: updatedTags, wishlistTagTemplates: updatedTemplates };
-  }, loadWishlistTagManager);
-}
+const renameWishlistTag = (oldTag, newTag) =>
+  changeWishlistTag(oldTag, tags => [...new Set(tags.map(t => (t === oldTag ? newTag : t)))]);
+
+const deleteWishlistTag = (tag) => changeWishlistTag(tag, tags => tags.filter(t => t !== tag));
 
 // --- Readmoo Reader Settings ---
 
@@ -617,7 +632,10 @@ document.getElementById('toggle-auto-close-preview').addEventListener('change', 
 
 async function exportData() {
   const keysToExport = [...LIST_KEYS, 'wishlistRemarks', 'wishlistTags', 'wishlistTagTemplates', 'schemaVersion'];
-  const res = await window.TEH.readSync(keysToExport);
+  const { wishlistRemarks, wishlistTags } = (await window.TEH.readBooks()).data;
+  const res = {
+    ...await window.TEH.readSync([...LIST_KEYS, 'wishlistTagTemplates', 'schemaVersion']), wishlistRemarks, wishlistTags
+  };
   const exportObj = {};
   keysToExport.forEach(key => {
     if (res[key] !== undefined) exportObj[key] = res[key];
@@ -638,19 +656,34 @@ async function exportData() {
   URL.revokeObjectURL(url);
 }
 
+/** 備份中有的 key 整份覆蓋，沒有的不變。一律清除離開時間，避免剛還原的備註立即到期 */
+function buildRestoreChanges(data, current) {
+  const fields = [['n', 'wishlistRemarks'], ['t', 'wishlistTags']].filter(([, key]) => key in data);
+  const ids = new Set([
+    ...Object.keys(current.wishlistRemarks), ...Object.keys(current.wishlistTags),
+    ...fields.flatMap(([, key]) => Object.keys(data[key]))
+  ]);
+  const patchFor = (id) => Object.fromEntries([
+    ['r', null], ...fields.map(([field, key]) => [field, Object.hasOwn(data[key], id) ? data[key][id] : null])
+  ]);
+
+  const other = {};
+  LIST_KEYS.filter(key => key in data).forEach(key => {
+    other[key] = (data[key] || []).map(item => ({ ...item, tags: item.tags || [] })); // 0.1.0 的備份沒有 tags
+  });
+  if ('wishlistTagTemplates' in data) other.wishlistTagTemplates = data.wishlistTagTemplates;
+  return { books: Object.fromEntries([...ids].map(id => [id, patchFor(id)])), other };
+}
+
 async function restoreData(data) {
   try {
-    await window.TEH.withSyncLock(async () => {
-      await chrome.storage.sync.set(data);
-      // 還原是整份覆蓋，仍留在 local 的舊資料不再合併進來
-      await window.TEH.markMigrated(Object.keys(data));
-      // Remove schemaVersion so migrations re-run on imported data
-      await chrome.storage.sync.remove('schemaVersion');
-      await runMigrations();
-    });
+    await window.TEH.updateBooks(current => buildRestoreChanges(data, current));
+    // 還原是整份覆蓋，仍留在 local 的舊資料不再合併進來
+    await window.TEH.withSyncLock(() => window.TEH.markMigrated(Object.keys(data)));
+    await runMigrations();
   } catch (e) {
     alert(window.TEH.isQuotaError(e)
-      ? '❌ 錯誤：資料量超過同步儲存空間限制（每份名單、全部備註、全部標籤各 8 KB，總計 100 KB），無法還原。請減少內容後再試。'
+      ? '❌ 錯誤：資料量超過同步儲存空間限制（每份名單、每本書的備註與標籤各 8 KB，最多 490 本書，總計 100 KB），無法還原。請減少內容後再試。'
       : `❌ 錯誤：無法還原（${e.message}）。`);
     return;
   }
@@ -722,8 +755,6 @@ function handleImport(file) {
         const keysToRestore = [...LIST_KEYS, 'wishlistRemarks', 'wishlistTags', 'wishlistTagTemplates'];
         const safeData = {};
         keysToRestore.forEach(k => { if (k in data) safeData[k] = data[k]; });
-        // 清除「離開清單」標記，避免剛還原的備註沿用舊時間而立即到期
-        safeData.wishlistRemovedAt = {};
         restoreData(safeData);
       }
     } catch (err) {
@@ -774,7 +805,7 @@ dropZone.addEventListener('drop', (e) => {
 // --- Init ---
 
 async function init() {
-  const pending = await window.TEH.migrateLocalToSync();
+  const pending = await window.TEH.migrateStorage();
   // 搬移未完成時先不做 schema 遷移，等資料都在 sync 後再執行
   if (Object.keys(pending).length === 0) await runMigrations();
 }

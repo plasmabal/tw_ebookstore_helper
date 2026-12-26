@@ -1,5 +1,5 @@
 // 書單較晚載入或切換頁面的情境，需固定等待；獨立成檔以便與其他測試平行執行
-const { useBrowser, getSync, waitForSync } = require('./harness');
+const { useBrowser, getData, toBooks, waitForData } = require('./harness');
 
 const { openSite } = useBrowser();
 
@@ -19,11 +19,11 @@ describe('離開待購清單的重新比對', () => {
     const page = await openSite({
       url: WISHLIST_URL,
       html: `<ul class="cart-list-item-list">${bookHtml('1')}</ul>`,
-      sync: { wishlistRemarks: { '1': 'a', '2': '重新加入的書' }, wishlistRemovedAt: { '2': daysAgo(31) } }
+      sync: toBooks({ wishlistRemarks: { '1': 'a', '2': '重新加入的書' }, wishlistRemovedAt: { '2': daysAgo(31) } })
     });
     await sleep(4000); // 已超過標記時間（2 秒），尚未到刪除時間（8 秒）
     await page.evaluate(html => document.querySelector('ul').insertAdjacentHTML('beforeend', html), bookHtml('2'));
-    const data = await waitForSync(page, d => !d.wishlistRemovedAt['2']);
+    const data = await waitForData(page, d => !d.wishlistRemovedAt['2']);
     expect(data.wishlistRemarks).toEqual({ '1': 'a', '2': '重新加入的書' });
   });
 
@@ -31,13 +31,13 @@ describe('離開待購清單的重新比對', () => {
     const page = await openSite({
       url: WISHLIST_URL,
       html: `<ul class="cart-list-item-list">${bookHtml('1')}</ul>`,
-      sync: { wishlistRemarks: { '1': 'a', '2': 'b' } }
+      sync: toBooks({ wishlistRemarks: { '1': 'a', '2': 'b' } })
     });
     await page.waitForSelector('.teh-wishlist-remark-container', { timeout: 5000 });
     await page.evaluate(() => { window.location.hash = '#cart'; });
     await sleep(3000); // 超過確認時間，驗證「不應發生」
-    expect((await getSync(page)).wishlistRemovedAt).toBeUndefined();
+    expect((await getData(page)).wishlistRemovedAt).toEqual({});
     await page.evaluate(() => { window.location.hash = '#wishlist'; });
-    await waitForSync(page, d => d.wishlistRemovedAt?.['2']);
+    await waitForData(page, d => d.wishlistRemovedAt['2']);
   });
 });

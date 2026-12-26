@@ -53,7 +53,8 @@ npm run build:dev                               # 產生供本機 Chrome 載入�
 ```
 manifest.json          # 宣告 content scripts、permissions、options page
 sites.js               # 各平台 site config（偵測、選擇器、getPriceInfo）→ 定義 window.TEH
-teh-sync.js            # content script 與 options page 共用的 sync 儲存邏輯
+teh-sync.js            # content script 與 options page 共用的 sync 儲存邏輯（名單與設定）
+teh-books.js           # 待購清單備註與標籤的儲存（每本書一個 key），兩端共用
 content.js             # 主要 content script，注入所有 UI 功能
 management.js/html     # Options page（黑白名單 CRUD、Tag 管理、備份還原）
 popup.js/html          # 點擊 extension icon 的小視窗
@@ -65,14 +66,13 @@ popup.js/html          # 點擊 extension icon 的小視窗
 
 **Storage schema（v0.2.0）**：
 - `publisherBlacklist / authorBlacklist / publisherWhitelist / authorWhitelist`：`[{ name, note, tags[] }]`
-- `wishlistRemarks`：`{ bookId: string }`
-- `wishlistTags`：`{ bookId: string[] }`
+- `wb_<bookId>`：`{ n: 備註, t: 標籤[], r: 離開待購清單的時間（ms） }`，沒有的欄位省略；離開滿 30 天才清除
+- `wishlistRemarks / wishlistTags / wishlistRemovedAt`：0.6.0 以前的格式，搬移後保留 `{}`，不可移除（舊版裝置會把「沒有該 key」視為從未搬移）
 - `wishlistTagTemplates`：`string[]`
-- `wishlistRemovedAt`：`{ bookId: number }`，書籍離開待購清單的時間（ms），滿 30 天才清除其備註與標籤
 - `schemaVersion`：`"0.2.0"`
 - `localToSyncMigrated`（`chrome.storage.local`）：一次性遷移標記，標示該裝置已完成 local → sync 搬移；`localToSyncMigratedKeys` 為搬移未完成時已搬完的 key
 
-**讀寫名單、備註與標籤一律使用 `teh-sync.js` 的 `readSync`／`writeSync`，並包在 `withSyncLock` 內**，不要直接呼叫 `chrome.storage.sync`：放不進 sync 的舊資料仍留在 local，直接寫入會造成遺失
+**讀寫名單與設定一律使用 `teh-sync.js` 的 `readSync`／`writeSync`，並包在 `withSyncLock` 內；待購清單的備註與標籤一律使用 `teh-books.js` 的 `readBooks`／`updateBooks`**（已自行排隊，不可再包 `withSyncLock`）。不要直接呼叫 `chrome.storage.sync`：放不進 sync 的舊資料仍留在 local，直接寫入會造成遺失。頁面載入時的搬移一律呼叫 `migrateStorage`
 
 ## 測試注意事項
 

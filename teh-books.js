@@ -8,10 +8,12 @@ window.TEH = window.TEH || {};
   const { local, sync } = chrome.storage;
 
   const PREFIX = 'wb_';
-  const LEGACY_KEYS = ['wishlistRemarks', 'wishlistTags', 'wishlistRemovedAt'];
+  const LEGACY_KEYS = window.TEH.LEGACY_BOOK_KEYS;
   const LOCAL_MERGED_FLAG = 'wishlistLocalMerged'; // local 的舊資料已處理，之後不再讀取
   const UNSYNCED_KEY = 'wishlistUnsynced';         // local 的舊資料中放不進 sync 的書
   const SNAPSHOT_KEY = 'wishlistBeforeV3';         // 搬移前的原始內容，供出錯時救回
+
+  const NOTICE_KEY = 'wishlistMigrationNotice';    // 首次搬移後，尚未向使用者顯示提示
 
   const MAX_ITEM_BYTES = 8192;
   const MAX_BYTES = 102400;
@@ -243,7 +245,8 @@ window.TEH = window.TEH || {};
     if (isEmpty(data.sync) && isEmpty(data.local)) return {};
     const saved = localData[SNAPSHOT_KEY] || {};
     if ([saved.first, saved.last].some(entry => entry && same(entry.data, data))) return {};
-    return { [SNAPSHOT_KEY]: { ...saved, [saved.first ? 'last' : 'first']: { at: Date.now(), data } } };
+    const entry = { at: Date.now(), data };
+    return saved.first ? { [SNAPSHOT_KEY]: { ...saved, last: entry } } : { [SNAPSHOT_KEY]: { first: entry }, [NOTICE_KEY]: true };
   }
 
   /** 將舊格式與 local 的殘留搬到新格式；沒有需要搬移的內容時不寫入。回傳最新狀態 */
@@ -379,5 +382,31 @@ window.TEH = window.TEH || {};
     return { data: toView(state), unsynced };
   }
 
-  Object.assign(window.TEH, { updateBooks, readBooks });
+  /** 頁面載入時搬移所有舊資料。書籍須先處理，順序見 migrateLocalToSync。回傳未能搬移的名單與設定 */
+  async function migrateStorage() {
+    await updateBooks();
+    return window.TEH.migrateLocalToSync();
+  }
+
+  /** 書籍資料變更時呼叫 callback，請以 readBooks 重新讀取；舊版裝置寫入的內容會立即併入 */
+  function onBooksChanged(callback) {
+    chrome.storage.onChanged.addListener((changes, namespace) => {
+      const isWatched = namespace === 'sync' ? (key) => isBookKey(key) || LEGACY_KEYS.includes(key)
+        : (key) => namespace === 'local' && key === UNSYNCED_KEY;
+      if (!Object.keys(changes).some(isWatched)) return;
+      if (namespace === 'sync' && LEGACY_KEYS.some(key => !isEmpty(changes[key]?.newValue))) {
+        updateBooks().catch(e => console.warn('[TEH] wishlist migration failed:', e));
+      }
+      callback();
+    });
+  }
+
+  /** 是否需要顯示首次搬移的提示；只會回傳一次 true */
+  async function takeMigrationNotice() {
+    if (!(await local.get(NOTICE_KEY))[NOTICE_KEY]) return false;
+    await local.remove(NOTICE_KEY);
+    return true;
+  }
+
+  Object.assign(window.TEH, { updateBooks, readBooks, migrateStorage, onBooksChanged, takeMigrationNotice });
 })();

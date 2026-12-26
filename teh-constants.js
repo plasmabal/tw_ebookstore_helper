@@ -8,11 +8,11 @@ window.TEH.LIST_KEYS = [
   'publisherWhitelist', 'authorWhitelist'
 ];
 
-// content script 讀取 sync 與監聽 onChanged 用（不含 content script 不需處理的 key）
-window.TEH.SYNC_KEYS = [
-  ...window.TEH.LIST_KEYS,
-  'wishlistRemarks', 'wishlistTags', 'wishlistTagTemplates', 'wishlistRemovedAt'
-];
+// content script 以 readSync 讀取的 key；待購清單的備註與標籤另由 teh-books.js 處理
+window.TEH.SYNC_KEYS = [...window.TEH.LIST_KEYS, 'wishlistTagTemplates'];
+
+// 0.6.0 以前存放所有書籍資料的 key，只有 teh-books.js 可以讀寫
+window.TEH.LEGACY_BOOK_KEYS = ['wishlistRemarks', 'wishlistTags', 'wishlistRemovedAt'];
 
 // local→sync 一次性遷移用的完整 key 集合
 window.TEH.MIGRATE_KEYS = [
