@@ -446,12 +446,12 @@ window.TEH = window.TEH || {};
     });
   }
 
-  /** 是否需要顯示首次搬移的提示；只會回傳一次 true */
-  async function takeMigrationNotice() {
-    if (!(await local.get(NOTICE_KEY))[NOTICE_KEY]) return false;
-    await local.set({ [NOTICE_KEY]: false });
-    return true;
-  }
+  /** 首次搬移的提示是否還沒讓使用者看到；確定看到後呼叫 dismissMigrationNotice */
+  const hasMigrationNotice = async () => (await local.get(NOTICE_KEY))[NOTICE_KEY] === true;
+  const dismissMigrationNotice = () => local.set({ [NOTICE_KEY]: false });
 
-  Object.assign(window.TEH, { updateBooks, readBooks, migrateStorage, onBooksChanged, takeMigrationNotice });
+  Object.assign(window.TEH, {
+    updateBooks, readBooks, migrateStorage, onBooksChanged,
+    hasMigrationNotice, dismissMigrationNotice
+  });
 })();

@@ -804,16 +804,16 @@ describe('migrateStorage', () => {
     const page = openPage(chrome, failFirst('sync.set'));
     await expect(page.migrateStorage()).rejects.toThrow('fail');
     expect((await readAll(chrome)).sync.authorBlacklist).toEqual(AUTHORS);
-    expect(await page.takeMigrationNotice()).toBe(false);
+    expect(await page.hasMigrationNotice()).toBe(false);
 
     await openPage(chrome).migrateStorage();
-    expect(await openPage(chrome).takeMigrationNotice()).toBe(true);
-    expect(await openPage(chrome).takeMigrationNotice()).toBe(false);
+    expect(await openPage(chrome).hasMigrationNotice()).toBe(true);
+    await openPage(chrome).dismissMigrationNotice();
     // 之後再併入舊版裝置的內容，不重複提示
     chrome.storage.sync.applyRemote({ wishlistRemarks: { 2: '舊版新增' } });
     await openPage(chrome).migrateStorage();
     expect(await remarksOf(chrome)).toEqual({ 1: '備註', 2: '舊版新增' });
-    expect(await openPage(chrome).takeMigrationNotice()).toBe(false);
+    expect(await openPage(chrome).hasMigrationNotice()).toBe(false);
   });
 
   test('local 的舊備註還沒轉存時不搬移名單，避免被標記為已處理', async () => {

@@ -156,7 +156,10 @@ async function loadWishlistNotices() {
   notice.hidden = unsynced === 0;
   notice.textContent = `⚠️ 待購清單有 ${unsynced} 本書的備註與標籤超過空間上限（每本 8 KB、最多 490 本，所有資料合計 100 KB），`
     + '尚未轉換為新格式，可能無法同步到其他裝置。請先匯出備份；縮短或刪除部分備註後會自動處理。';
-  if (await window.TEH.takeMigrationNotice()) document.getElementById('migration-notice').hidden = false;
+  if (await window.TEH.hasMigrationNotice()) {
+    document.getElementById('migration-notice').hidden = false;
+    setTimeout(() => window.TEH.dismissMigrationNotice().catch(() => {}), 5000); // 停留一段時間才算看過
+  }
 }
 
 // 編輯中不重繪，避免清掉使用者正在輸入的內容

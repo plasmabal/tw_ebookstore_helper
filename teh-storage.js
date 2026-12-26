@@ -146,11 +146,18 @@ window.TEH.state = {
     }
   }
 
-  // 首次搬移後提示一次；背景分頁等到切換過來才顯示
+  // 首次搬移後提示一次。只在看得到備註的頁面顯示，停留一段時間才算看過，否則換頁後會再顯示
+  const NOTICE_SEEN_MS = 5000;
+  let isNoticeShown = false;
+
   async function showMigrationNotice() {
-    if (document.hidden || !chrome.runtime?.id) return;
-    if (!await window.TEH.takeMigrationNotice()) return;
+    const hasNotes = window.location.hostname === 'readmoo.com'
+      && (window.location.hash === '#wishlist' || /\/book\/\d+/.test(window.location.pathname));
+    if (isNoticeShown || !hasNotes || document.hidden || !chrome.runtime?.id) return;
+    if (!await window.TEH.hasMigrationNotice() || isNoticeShown) return;
+    isNoticeShown = true;
     showErrorToast('ℹ️ 讀墨待購清單的備註格式已更新。其他裝置更新擴充功能前會看不到備註，請先更新再編輯。', 15000);
+    setTimeout(() => window.TEH.dismissMigrationNotice().catch(() => {}), NOTICE_SEEN_MS);
   }
 
   // 重新讀取完整資料；已不存在的 key 視為清空
@@ -197,7 +204,9 @@ window.TEH.state = {
 
     window.TEH.onDataChanged(SYNC_KEYS, refresh);
     window.TEH.onBooksChanged(refresh);
-    document.addEventListener('visibilitychange', () => showMigrationNotice().catch(() => {}));
+    const retryNotice = () => showMigrationNotice().catch(() => {});
+    document.addEventListener('visibilitychange', retryNotice);
+    window.addEventListener('hashchange', retryNotice);
   }
 
   window.TEH.storage = { initStorage, saveWishlistData, reconcileRemovedBooks, clearRemovedMark, updateCache, showErrorToast };
