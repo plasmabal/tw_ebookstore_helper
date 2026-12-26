@@ -35,7 +35,7 @@ jobs:
           path: .cache/puppeteer
           key: puppeteer-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
 
-      # 套件的安裝腳本一律不執行；瀏覽器另外明確安裝
+      # 套件的安裝腳本一律不執行；瀏覽器另外安裝（版本由 puppeteer 決定）
       - run: npm ci --ignore-scripts
       - run: npx puppeteer browsers install
 

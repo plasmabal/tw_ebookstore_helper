@@ -4,10 +4,10 @@
   "description": "這是一個專為台灣電子書讀者開發的 Chrome 擴充功能，旨在優化各家電子書平台的購書體驗。目前主要針對 Readmoo 讀墨提供便利的價格計算與領書額度建議功能。",
   "main": "content.js",
   "scripts": {
-    "test": "jest --selectProjects logic headless",
-    "test:extension": "jest --selectProjects extension",
-    "test:e2e": "jest --selectProjects e2e",
-    "test:all": "jest",
+    "test": "node --experimental-vm-modules node_modules/jest/bin/jest.js --selectProjects logic headless",
+    "test:extension": "node --experimental-vm-modules node_modules/jest/bin/jest.js --selectProjects extension",
+    "test:e2e": "node --experimental-vm-modules node_modules/jest/bin/jest.js --selectProjects e2e",
+    "test:all": "node --experimental-vm-modules node_modules/jest/bin/jest.js",
     "build": "node scripts/build.js",
     "build:dev": "node scripts/build-dev.js"
   },
@@ -17,6 +17,6 @@
   "type": "commonjs",
   "devDependencies": {
     "jest": "^30.3.0",
-    "puppeteer": "^24.43.0"
+    "puppeteer": "^26.3.0"
   }
 }

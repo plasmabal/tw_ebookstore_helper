@@ -71,7 +71,15 @@ test('設定頁：重複的名稱不會寫入', async () => {
 *   **背景**：網站的 DOM 結構往往與「看起來合理」的 class 名稱不同。例如 `search.books.com.tw` 搜尋頁中，`li.item` 看似是書籍卡片，實際上是左側分類過濾標籤；真正的搜尋結果在 `.table-td`。AI 生成的 selector 若未經實測，很容易選錯容器卻毫無報錯。
 *   **做法**：使用 Puppeteer 腳本或 agent-browser，在真實頁面上執行 `document.querySelectorAll(selector)` 來確認元素存在與數量，並抽查 `innerText` / `href` 確認是正確的目標節點，再寫入程式碼。
 
-## 4. Puppeteer 24.x + Chrome 148 相容性問題（Extension 載入）
+## 4. Puppeteer 與 Chrome 版本相容性問題
+
+### Puppeteer 26（2026-12-26 升級）
+
+- **為何升級**：Puppeteer 24 在 Node 26 上安裝瀏覽器時，解壓縮會中途停止，卻回報成功（exit code 0）。GitHub Actions 因此找不到 Chrome；本機因為早已安裝過而沒有發現。
+- **必須用 `npm test` 等指令執行，不可直接 `npx jest`**：Puppeteer 26 只提供 ES Module，Jest 需要 `node --experimental-vm-modules` 才能載入，已寫在 `package.json` 的指令中。直接執行會出現「Must use import to load ES Module」。
+- 升級 puppeteer 後，若本機沒有自動下載瀏覽器，執行 `npx puppeteer browsers install`。
+
+以下兩個問題發現於 Puppeteer 24.x + Chrome 148，解法目前仍沿用。
 
 > 發現於 2026-06-09。升級 Puppeteer 至 24.x、Chrome 至 148 後，測試全面失敗。
 
@@ -88,7 +96,6 @@ global.browser = await puppeteer.launch({
   ignoreDefaultArgs: true,
   args: [
     '--no-first-run',
-    '--no-sandbox',
     `--disable-extensions-except=${EXTENSION_PATH}`,
     `--load-extension=${EXTENSION_PATH}`,
     'about:blank'
