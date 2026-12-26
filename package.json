@@ -8,7 +8,8 @@
     "test:extension": "jest --selectProjects extension",
     "test:e2e": "jest --selectProjects e2e",
     "test:all": "jest",
-    "build": "node scripts/build.js"
+    "build": "node scripts/build.js",
+    "build:dev": "node scripts/build-dev.js"
   },
   "keywords": [],
   "author": "",

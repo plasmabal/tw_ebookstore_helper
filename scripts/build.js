@@ -6,7 +6,6 @@ const path = require('path');
 const { execFileSync } = require('child_process');
 
 const ROOT = path.resolve(__dirname, '..');
-const OUTPUT = path.resolve(process.argv[2] || path.join(ROOT, 'release.zip'));
 
 function checkIconSize(file, expectedSize) {
   const buffer = fs.readFileSync(path.join(ROOT, file));
@@ -31,29 +30,44 @@ function collectFiles(manifest) {
   return [...files];
 }
 
-const staging = fs.mkdtempSync(path.join(os.tmpdir(), 'teh-build-'));
-try {
+/** 檢查圖示並將需要的檔案複製到 dir；移除開發用的 key，不更動原始檔 */
+function assemble(dir, overrides = {}) {
   const manifest = JSON.parse(fs.readFileSync(path.join(ROOT, 'manifest.json'), 'utf8'));
   Object.entries(manifest.icons).forEach(([size, file]) => checkIconSize(file, Number(size)));
 
   const files = collectFiles(manifest);
   files.forEach(file => {
-    const target = path.join(staging, file);
+    const target = path.join(dir, file);
     fs.mkdirSync(path.dirname(target), { recursive: true });
     fs.copyFileSync(path.join(ROOT, file), target);
   });
 
-  // 移除開發用的 key；在暫存目錄處理，不更動原始檔
   delete manifest.key;
-  fs.writeFileSync(path.join(staging, 'manifest.json'), JSON.stringify(manifest, null, 2));
+  Object.assign(manifest, overrides);
+  fs.writeFileSync(path.join(dir, 'manifest.json'), JSON.stringify(manifest, null, 2));
+  return { manifest, count: files.length + 1 };
+}
 
-  // zip 會沿用既有壓縮檔的內容，必須先刪除舊檔
-  fs.rmSync(OUTPUT, { force: true });
-  execFileSync('zip', ['-rX', OUTPUT, '.'], { cwd: staging, stdio: 'inherit' });
-  console.log(`✅ ${path.basename(OUTPUT)} created successfully (v${manifest.version}, ${files.length + 1} files)`);
-} catch (err) {
-  console.error('❌ Build failed:', err.message);
-  process.exitCode = 1;
-} finally {
-  fs.rmSync(staging, { recursive: true, force: true });
+function buildZip(output) {
+  const staging = fs.mkdtempSync(path.join(os.tmpdir(), 'teh-build-'));
+  try {
+    const { manifest, count } = assemble(staging);
+    // zip 會沿用既有壓縮檔的內容，必須先刪除舊檔
+    fs.rmSync(output, { force: true });
+    execFileSync('zip', ['-rX', output, '.'], { cwd: staging, stdio: 'inherit' });
+    console.log(`✅ ${path.basename(output)} created successfully (v${manifest.version}, ${count} files)`);
+  } finally {
+    fs.rmSync(staging, { recursive: true, force: true });
+  }
+}
+
+module.exports = { ROOT, assemble };
+
+if (require.main === module) {
+  try {
+    buildZip(path.resolve(process.argv[2] || path.join(ROOT, 'release.zip')));
+  } catch (err) {
+    console.error('❌ Build failed:', err.message);
+    process.exitCode = 1;
+  }
 }

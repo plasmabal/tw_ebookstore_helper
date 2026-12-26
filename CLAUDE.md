@@ -24,6 +24,7 @@ npm run test:e2e                                # 真站 E2E 測試（需網路�
 npm run test:all                                # 執行全部測試
 npm test -- --testPathPatterns=wishlist         # 只跑檔名符合的日常測試
 npm run build                                   # 打包 extension（產出 zip）
+npm run build:dev                               # 產生供本機 Chrome 載入的開發版目錄
 ```
 
 **測試分流**：
@@ -34,14 +35,15 @@ npm run build                                   # 打包 extension（產出 zip�
 
 ## 本機開發環境注意事項
 
-**使用者日常使用的 Chrome 直接以「載入未封裝項目」載入本目錄**，且 `manifest.json` 的 `key` 讓它與商店版共用 extension ID 與資料。因此工作目錄中的改動不論是否 commit，重新載入擴充功能後就會作用在使用者的真實資料上。
+**不要讓 Chrome 直接載入專案目錄。** 本機試用一律執行 `npm run build:dev`，產生只含必要檔案的 `~/ChromeExtensions/tw_ebookstore_helper-dev`，再於 `chrome://extensions` 載入或重新載入「(DEV)」版本。開發版的 ID 與商店版不同，資料各自獨立，需以備份檔匯入。
 
-- **未經真 Chrome 驗證的改動先在副本測試**，尤其是 `manifest.json` 與會寫入或刪除 storage 的程式；不要把這類改動留在工作目錄。
 - 請使用者試用會影響資料的改動前，先請使用者從設定頁匯出備份。
 - **完成一批修改並 commit 後，提醒使用者 push**（push 前仍須經使用者同意），避免 commit 只存在本機。
 - **`chrome://extensions` 卡在「正在重新載入...」時，先不要重開 Chrome**：先把整個目錄（含 `.git`）備份到其他位置，再繼續處理。
 
 > 2026-12-25 事件：擴充功能卡在重新載入，Chrome 更新並重開約 40 秒後，整個專案目錄從磁碟消失（不在垃圾桶），9 個未 push 的 commit 紀錄與 2 個 stash 遺失，程式碼靠暫存副本重建。懷疑與 Chrome 有關但未證實，類似的舊回報見 https://issues.chromium.org/issues/40229414 。
+>
+> 2026-12-26 再次卡在重新載入：`content.js` 是新版，`teh-storage.js` 卻未執行。以商店版 0.5.2 的 manifest（只列 `sites.js`、`content.js`）搭配新版檔案可重現完全相同的錯誤；當時開發版以 `manifest.json` 的 `key` 與商店版共用 ID，版號也相同，懷疑兩者混淆但未證實，因此改為上述的獨立開發版。
 
 ## 架構概覽
 
