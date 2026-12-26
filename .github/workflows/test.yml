@@ -1,0 +1,55 @@
+name: Test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# 同一分支有新的 push 時，取消尚未跑完的舊測試
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      PUPPETEER_CACHE_DIR: ${{ github.workspace }}/.cache/puppeteer
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: npm
+
+      - uses: actions/cache@v6
+        with:
+          path: .cache/puppeteer
+          key: puppeteer-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+
+      # 套件的安裝腳本一律不執行；瀏覽器另外明確安裝
+      - run: npm ci --ignore-scripts
+      - run: npx puppeteer browsers install
+
+      # Ubuntu 預設禁止一般程式建立 user namespace，Chrome 的 sandbox 會無法啟動
+      - name: Allow Chrome sandbox
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+
+      - name: Logic and headless tests
+        run: npm test
+
+      # 真 Chrome 需要螢幕，以 Xvfb 提供虛擬螢幕
+      - name: Extension smoke test
+        if: ${{ !cancelled() }}
+        run: xvfb-run --auto-servernum npm run test:extension
+
+      - name: Build
+        run: npm run build

@@ -3,3 +3,4 @@ scratch.*
 tmp_ext/
 release.zip
 .DS_Store
+.cache/

@@ -17,7 +17,6 @@ beforeAll(async () => {
     ignoreDefaultArgs: true,
     args: [
       '--no-first-run',
-      '--no-sandbox',
       `--disable-extensions-except=${EXTENSION_PATH}`,
       `--load-extension=${EXTENSION_PATH}`,
       'about:blank'
