@@ -10,8 +10,24 @@
 function installFakeChrome(seed) {
   const clone = (v) => JSON.parse(JSON.stringify(v));
   const bytes = (s) => new TextEncoder().encode(s).length;
-  // Chrome 序列化時會把 < 轉為 \u003C
-  const itemSize = ([k, v]) => bytes(k) + bytes(JSON.stringify(v).replaceAll('<', '\\u003C'));
+  // Chrome 儲存物件時依 key 排序
+  const sortKeys = (v) => {
+    if (Array.isArray(v)) return v.map(sortKeys);
+    if (typeof v !== 'object' || v === null) return v;
+    return Object.fromEntries(Object.keys(v).sort().map(k => [k, sortKeys(v[k])]));
+  };
+  // Chrome 序列化時把 <、U+2028、U+2029 轉為 6 個字元；超過 32 位元的整數存為浮點數：
+  // 2147483648 → 2147483648.0，13 位數以上（時間戳）→ 1.782712345678e+12（皆為真 Chrome 實測）
+  const itemSize = ([k, v]) => {
+    let extra = 0;
+    const json = JSON.stringify(v, (_, x) => {
+      if (Number.isInteger(x) && (x > 2147483647 || x < -2147483648)) {
+        extra += (Math.abs(x) >= 1e12 ? x.toExponential() : `${x}.0`).length - String(x).length;
+      }
+      return x;
+    });
+    return bytes(k) + bytes(json.replace(/[<\u2028\u2029]/g, 'xxxxxx')) + extra;
+  };
   const listeners = [];
   const runtime = { id: 'fake-extension-id' };
 
@@ -58,7 +74,7 @@ function installFakeChrome(seed) {
         }, callback);
       },
       set(items, callback) {
-        const incoming = clone(items);
+        const incoming = sortKeys(clone(items));
         return respond(() => {
           const next = { ...data, ...incoming };
           if (limits) {
@@ -86,7 +102,7 @@ function installFakeChrome(seed) {
         return respond(() => commit({}), callback);
       },
       applyRemote(items, removedKeys = []) {
-        const next = { ...data, ...clone(items) };
+        const next = { ...data, ...sortKeys(clone(items)) };
         removedKeys.forEach(k => delete next[k]);
         commit(next);
       }

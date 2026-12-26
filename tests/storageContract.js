@@ -90,14 +90,31 @@ function describeStorageContract(openPage) {
       expect(results[2]).toEqual({ a: 'x'.repeat(8000), k0: {} });
     });
 
-    test('< 會轉義為 6 bytes；含時間戳的紀錄以多 2 bytes 估算時放得下', async () => {
+    test('大小以 Chrome 的序列化結果計算：< 與 U+2028 占 6 bytes，時間戳以科學記號儲存', async () => {
       const results = await page.evaluate(async () => {
         const attempt = (value) => chrome.storage.sync.set({ k: value }).then(() => 'ok', e => e.message);
-        const record = (length) => ({ n: 'x'.repeat(length), r: 1782000000000 });
-        const overhead = 1 + JSON.stringify(record(0)).length + 2;
-        return [await attempt('<'.repeat(1364)), await attempt('<'.repeat(1365)), await attempt(record(8192 - overhead))];
+        // stored：Chrome 實際寫入的文字
+        const record = (r, stored, spare) =>
+          ({ n: 'x'.repeat(8192 - `k{"n":"","r":${stored}}`.length + spare), r });
+        return [
+          await attempt('<'.repeat(1364)), await attempt('<'.repeat(1365)),
+          await attempt('\u2028'.repeat(1364)), await attempt('\u2028'.repeat(1365)),
+          await attempt(record(1782712345678, '1.782712345678e+12', 0)),
+          await attempt(record(1782712345678, '1.782712345678e+12', 1)),
+          await attempt(record(1782000000000, '1.782e+12', 0)),
+          await attempt(record(1782000000000, '1.782e+12', 1))
+        ];
       });
-      expect(results).toEqual(['ok', expect.stringMatching(/quota/i), 'ok']);
+      const tooBig = expect.stringMatching(/quota/i);
+      expect(results).toEqual(['ok', tooBig, 'ok', tooBig, 'ok', tooBig, 'ok', tooBig]);
+    });
+
+    test('物件的 key 儲存後依字串排序', async () => {
+      const keys = await page.evaluate(async () => {
+        await chrome.storage.sync.set({ k: { b: 1, a: 2, wb_10: 3, wb_9: 4 } });
+        return Object.keys((await chrome.storage.sync.get('k')).k);
+      });
+      expect(keys).toEqual(['a', 'b', 'wb_10', 'wb_9']);
     });
 
     test('批次 remove 只觸發一次 onChanged', async () => {
