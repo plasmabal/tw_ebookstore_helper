@@ -55,17 +55,25 @@ window.TEH = window.TEH || {};
   const fitsItem = (id, record) => reservedBytes(bookKey(id), record) <= MAX_ITEM_BYTES;
   const fitsTotal = ({ keys, books, bytes }) => keys <= MAX_KEYS && books <= MAX_BOOKS && bytes <= MAX_BYTES;
 
-  /** 訊息含 quota，可由 isQuotaError 辨識；reason 為 'item'（單本過長）或 'total'（空間已滿） */
-  const quotaError = (reason) => Object.assign(new Error(`Wishlist quota exceeded: ${reason}`), { reason });
+  /** 訊息含 quota，可由 isQuotaError 辨識；reason 為 'item'（單一 key 過長）或 'total'（空間已滿） */
+  const quotaError = (reason, key) => Object.assign(new Error(`Wishlist quota exceeded: ${reason}`), { reason, key });
 
-  /** 拒絕會超過上限的新增；縮短與刪除一律允許，否則空間已滿時無法清理 */
-  function assertFits(before, after) {
-    Object.keys(after).filter(isBookKey).forEach(key => {
+  /** 不含預留空間。同步進來的資料可能讓 sync 超過上限，此時 Chrome 拒絕任何 set，只有 remove 可用 */
+  function exceedsChrome(data) {
+    const keys = Object.keys(data);
+    return keys.length > MAX_KEYS || keys.reduce((sum, key) => sum + itemBytes(key, data[key]), 0) > MAX_BYTES;
+  }
+
+  /** 拒絕會超過上限的新增；縮短與標記離開不受預留空間限制，否則空間已滿時無法清理 */
+  function assertFits(before, after, changedKeys) {
+    changedKeys.forEach(key => {
       const size = reservedBytes(key, after[key]);
-      if (size > MAX_ITEM_BYTES && !(key in before && size <= reservedBytes(key, before[key]))) throw quotaError('item');
+      const isGrowing = !(key in before) || size > reservedBytes(key, before[key]);
+      if (itemBytes(key, after[key]) > MAX_ITEM_BYTES || (size > MAX_ITEM_BYTES && isGrowing)) throw quotaError('item', key);
     });
     const [prev, next] = [usageOf(before), usageOf(after)];
-    if (!fitsTotal(next) && ['keys', 'books', 'bytes'].some(unit => next[unit] > prev[unit])) throw quotaError('total');
+    const limits = { keys: MAX_KEYS, books: MAX_BOOKS, bytes: MAX_BYTES };
+    if (Object.keys(limits).some(unit => next[unit] > limits[unit] && next[unit] > prev[unit])) throw quotaError('total');
   }
 
   // ── 紀錄 ────────────────────────────────────────────────
@@ -82,6 +90,15 @@ window.TEH = window.TEH || {};
     if (!result.n && !result.t) return null;
     if (typeof record.r === 'number') result.r = record.r;
     return result;
+  }
+
+  /** 檢查呼叫端傳入的變更；undefined 視為未列出，其他型別錯誤直接拋錯，避免無聲清掉備註 */
+  function checkPatch(id, patch) {
+    if (patch === null) return null;
+    const fields = isMap(patch) && Object.entries({ n: patch.n, t: patch.t, r: patch.r }).filter(([, value]) => value !== undefined);
+    const types = { n: v => typeof v === 'string', t: Array.isArray, r: v => typeof v === 'number' };
+    if (!fields || fields.some(([field, value]) => value !== null && !types[field](value))) throw new TypeError(`Invalid patch for book ${id}`);
+    return Object.fromEntries(fields);
   }
 
   function mergeNotes(current, incoming) {
@@ -166,48 +183,58 @@ window.TEH = window.TEH || {};
 
   // ── 寫入 ────────────────────────────────────────────────
 
-  /** 舊 key 只保留 keep 中的書。寫入 wb_ 時舊 key 必須存在：0.6.0 會把「沒有該 key」視為從未搬移（§ 5） */
-  function legacyUpdates(syncData, keep, usesBooks) {
+  /**
+   * 舊 key 只保留 keep 中的書，並清除 unmarked 的離開時間。
+   * 寫入 wb_ 時舊 key 必須存在：0.6.0 會把「沒有該 key」視為從未搬移（§ 5）
+   */
+  function legacyUpdates(syncData, keep, usesBooks, unmarked = new Set()) {
     const updates = {};
     LEGACY_KEYS.forEach(key => {
-      const rest = Object.fromEntries(Object.entries(isMap(syncData[key]) ? syncData[key] : {}).filter(([id]) => keep.has(id)));
+      const rest = Object.fromEntries(Object.entries(isMap(syncData[key]) ? syncData[key] : {})
+        .filter(([id]) => keep.has(id) && !(key === 'wishlistRemovedAt' && unmarked.has(id))));
       if (key in syncData ? !same(rest, syncData[key]) : usesBooks) updates[key] = rest;
     });
     return updates;
   }
 
-  /**
-   * 計算要搬移的書（§ 5）。放不下的留在原處，不影響其他書；全部放得下時一次搬完。
-   */
-  function planMigration({ syncData, remote, legacy, localLegacy, leftovers, books }) {
+  /** 計算要搬移的書（§ 5）。全部放得下時一次搬完，否則依序挑選放得下的，其餘留在原處 */
+  function planMigration({ syncData, remote, legacy, leftovers, books }) {
     const removedAt = (id) => books.get(id).r || Infinity; // 仍在清單中的優先，其次是較晚離開的
     const candidates = [...new Set([...legacy.keys(), ...leftovers.keys()])]
       .filter(id => fitsItem(id, books.get(id)))
       .sort((a, b) => (removedAt(a) === removedAt(b) ? (a < b ? -1 : 1) : removedAt(b) - removedAt(a)));
 
-    const updatesFor = (count) => {
-      const moved = new Set(candidates.slice(0, count));
+    const updatesFor = (moved) => {
       const items = Object.fromEntries([...moved].filter(id => !same(books.get(id), remote.get(id)))
         .map(id => [bookKey(id), books.get(id)]));
       const keep = new Set([...legacy.keys()].filter(id => !moved.has(id)));
       return { ...items, ...legacyUpdates(syncData, keep, remote.size + moved.size > 0) };
     };
-    const fits = (count) => fitsTotal(usageOf({ ...syncData, ...updatesFor(count) }));
+    const pick = () => {
+      // 舊 key 釋出的空間不計逗號，略為低估，因此選出的一定放得下
+      const freedBytes = (id) => LEGACY_KEYS.filter(key => isMap(syncData[key]) && Object.hasOwn(syncData[key], id))
+        .reduce((sum, key) => sum + itemBytes(JSON.stringify(id), syncData[key][id]) + 1, 0);
+      const usage = usageOf({ ...syncData, ...legacyUpdates(syncData, new Set(legacy.keys()), true) });
+      const moved = new Set();
+      candidates.forEach(id => {
+        const key = bookKey(id);
+        const added = key in syncData ? 0 : 1;
+        const bytes = reservedBytes(key, books.get(id)) - (added ? 0 : reservedBytes(key, syncData[key])) - freedBytes(id);
+        const next = { keys: usage.keys + added, books: usage.books + added, bytes: usage.bytes + bytes };
+        if (!fitsTotal(next)) return;
+        Object.assign(usage, next);
+        moved.add(id);
+      });
+      return moved;
+    };
 
-    let count = candidates.length;
-    if (!fits(count)) {
-      let low = 0; // 以二分法找出放得下的最大數量
-      while (low < count) {
-        const middle = Math.ceil((low + count) / 2);
-        if (fits(middle)) low = middle; else count = middle - 1;
-      }
-    }
-    const moved = new Set(candidates.slice(0, count));
-    const syncSet = updatesFor(count);
-    const unsynced = [...leftovers].filter(([id]) => !moved.has(id));
-    const localSet = isEmpty(localLegacy) && unsynced.length === leftovers.size
-      ? {} : { [LOCAL_MERGED_FLAG]: true, [UNSYNCED_KEY]: Object.fromEntries(unsynced) };
-    return { syncSet, localSet };
+    let moved = new Set(candidates);
+    if (!fitsTotal(usageOf({ ...syncData, ...updatesFor(moved) }))) moved = pick();
+    const updates = updatesFor(moved);
+    // 超過 Chrome 上限時任何 set 都會失敗；略過整理，才不會擋住之後的刪除
+    const syncSet = exceedsChrome({ ...syncData, ...updates }) ? {} : updates;
+    const unsynced = new Map([...leftovers].filter(([id]) => !moved.has(id)));
+    return { syncSet, unsynced };
   }
 
   function snapshotUpdate({ syncData, localLegacy, localData }) {
@@ -221,40 +248,60 @@ window.TEH = window.TEH || {};
 
   /** 將舊格式與 local 的殘留搬到新格式；沒有需要搬移的內容時不寫入。回傳最新狀態 */
   async function migrate(state) {
-    const isIdle = ({ syncSet, localSet }) => isEmpty(syncSet) && isEmpty(localSet);
-    if (isIdle(planMigration(state))) return state;
+    const hasWork = ({ syncSet, unsynced }, { leftovers }) => !isEmpty(syncSet) || unsynced.size < leftovers.size;
+    if (isEmpty(state.localLegacy) && !hasWork(planMigration(state), state)) return state;
 
-    const snapshot = snapshotUpdate(state);
-    if (!isEmpty(snapshot)) await local.set(snapshot);
-    // 重新讀取，縮短「讀取舊 key」到「清空舊 key」之間的空檔
-    const { syncSet, localSet } = planMigration(await load());
-    if (!isEmpty(syncSet)) await sync.set(syncSet);
+    // local 的舊資料先整份轉存，搬移途中中斷時，放不下的書才不會被當成已處理
+    const staged = isEmpty(state.localLegacy) ? {}
+      : { [LOCAL_MERGED_FLAG]: true, [UNSYNCED_KEY]: Object.fromEntries(state.leftovers) };
+    const localSet = { ...snapshotUpdate(state), ...staged };
     if (!isEmpty(localSet)) await local.set(localSet);
+    // 重新讀取，縮短「讀取舊 key」到「清空舊 key」之間的空檔
+    const latest = await load();
+    const { syncSet, unsynced } = planMigration(latest);
+    if (!isEmpty(syncSet)) await sync.set(syncSet);
+    if (unsynced.size < latest.leftovers.size) await setUnsynced(unsynced);
     return load();
   }
 
   async function applyChanges(state, patches, other) {
     const { syncData, remote, legacy, leftovers, books } = state;
-    const syncSet = Object.fromEntries(Object.entries(other).filter(([key, value]) => !same(value, syncData[key])));
+    if (Object.keys(other).some(key => LEGACY_KEYS.includes(key) || isBookKey(key))) throw new TypeError('Use books to update wishlist data');
+    const edits = Object.fromEntries(Object.entries(other).filter(([key, value]) => value !== undefined && !same(value, syncData[key])));
     const removed = [];
     const mirrored = new Map(leftovers);
     const remaining = new Map(leftovers);
     const keep = new Set(legacy.keys());
+    const unmarked = new Set();
 
-    Object.entries(patches).forEach(([id, patch]) => {
-      const record = patch === null ? null : normalize({ ...books.get(id), ...patch });
+    Object.entries(patches).map(([id, patch]) => [id, checkPatch(id, patch)]).forEach(([id, patch]) => {
+      // 搬移後仍不在 remote 的是放不下的書：不標記離開，取消標記則在原處修改，才不會讓整批失敗
+      if (patch && !remote.has(id) && Object.keys(patch).every(field => field === 'r')) {
+        if (patch.r || !books.has(id)) return;
+        unmarked.add(id);
+        if (!leftovers.has(id)) return;
+        [mirrored, remaining].forEach(records => records.set(id, normalize({ ...leftovers.get(id), r: null })));
+        return;
+      }
+      const record = patch && normalize({ ...books.get(id), ...patch });
       if (!record && bookKey(id) in syncData) removed.push(bookKey(id));
-      if (record && !same(record, remote.get(id))) syncSet[bookKey(id)] = record;
+      if (record && !same(record, remote.get(id))) edits[bookKey(id)] = record;
       keep.delete(id);
       if (!leftovers.has(id)) return;
       remaining.delete(id);
       if (record) mirrored.set(id, record); else mirrored.delete(id);
     });
-    const after = { ...syncData, ...syncSet };
-    removed.forEach(key => delete after[key]);
-    Object.assign(syncSet, legacyUpdates(syncData, keep, Object.keys(after).some(isBookKey)));
-    Object.assign(after, syncSet);
-    assertFits(syncData, after);
+
+    const withoutRemoved = (data) => Object.fromEntries(Object.entries(data).filter(([key]) => !removed.includes(key)));
+    const usesBooks = Object.keys(withoutRemoved({ ...syncData, ...edits })).some(isBookKey);
+    let syncSet = { ...edits, ...legacyUpdates(syncData, keep, usesBooks, unmarked) };
+    const after = withoutRemoved({ ...syncData, ...syncSet });
+    assertFits(syncData, after, Object.keys(syncSet));
+    if (!isEmpty(syncSet) && exceedsChrome(after)) {
+      // 刪除後仍超過上限：set 必定失敗。只是整理舊 key 就略過，讓刪除可以進行；有其他內容則整批拒絕
+      if (!isEmpty(edits) || keep.size < legacy.size || unmarked.size) throw quotaError('total');
+      syncSet = {};
+    }
 
     const usage = usageOf({ ...syncData, ...syncSet });
     if (removed.length && !isEmpty(syncSet) && (usage.keys > MAX_KEYS || usage.bytes > MAX_BYTES)) {
@@ -263,16 +310,20 @@ window.TEH = window.TEH || {};
     }
 
     // local 的殘留先改成新內容（刪除的先移除），中斷後才不會併回舊內容
-    const editsLeftovers = remaining.size < leftovers.size;
+    const editsLeftovers = !same([...mirrored], [...leftovers]);
     if (editsLeftovers) await setUnsynced(mirrored);
+    let isWritten = false;
     try {
       if (!isEmpty(syncSet)) await sync.set(syncSet);
+      isWritten = !isEmpty(syncSet);
       if (removed.length) await sync.remove(removed);
     } catch (error) {
-      if (editsLeftovers) await setUnsynced(leftovers);
+      // 已寫入 sync 的書不可放回舊內容，否則會併回剛清除的欄位；沒刪成的書則放回
+      const restored = isWritten ? new Map([...leftovers].filter(([id]) => remaining.has(id) || patches[id] === null)) : leftovers;
+      if (editsLeftovers) await setUnsynced(restored);
       throw error;
     }
-    if (editsLeftovers && remaining.size < mirrored.size) await setUnsynced(remaining);
+    if (remaining.size < mirrored.size) await setUnsynced(remaining);
   }
 
   const setUnsynced = (records) => local.set({ [UNSYNCED_KEY]: Object.fromEntries(records) });
@@ -282,15 +333,21 @@ window.TEH = window.TEH || {};
    * 新內容先存在 local，中斷時由下次載入的搬移接手（§ 7）。
    */
   async function replaceBooks({ syncData, syncSet, removed, leftovers, remaining }) {
-    const incoming = Object.entries(syncSet).filter(([key]) => isBookKey(key))
-      .map(([key, record]) => [key.slice(PREFIX.length), record]);
-    await setUnsynced(new Map([...remaining, ...incoming]));
-    await sync.remove(removed);
+    const incoming = Object.entries(syncSet).filter(([key]) => isBookKey(key));
+    // 內容有變更的書也先移除，否則中斷後 sync 的舊內容會優先於 local 的新內容
+    const outgoing = [...removed, ...incoming.map(([key]) => key).filter(key => key in syncData)];
+    await setUnsynced(new Map([...remaining, ...incoming.map(([key, record]) => [key.slice(PREFIX.length), record])]));
+    try {
+      await sync.remove(outgoing);
+    } catch (error) {
+      await setUnsynced(leftovers);
+      throw error;
+    }
     try {
       await sync.set(syncSet);
     } catch (error) {
       // 放回舊書；連放回都失敗時，新內容仍留在 local
-      const restored = await sync.set(Object.fromEntries(removed.map(key => [key, syncData[key]]))).then(() => true, () => false);
+      const restored = await sync.set(Object.fromEntries(outgoing.map(key => [key, syncData[key]]))).then(() => true, () => false);
       if (restored) await setUnsynced(leftovers);
       throw error;
     }
@@ -301,7 +358,7 @@ window.TEH = window.TEH || {};
    * 待購清單資料的唯一寫入途徑。
    *
    * @param {function(object): object|null} [buildChanges] 參數為寫入前一刻的最新內容，回傳
-   *   books：{ bookId: { n?, t?, r? } | null }，未列出的欄位不變，null 代表刪除；
+   *   books：{ bookId: { n?, t?, r? } | null }，未列出的欄位不變，欄位為 null 代表清除，整本為 null 代表刪除；
    *   other：需要一起寫入的其他 key。
    *   省略時只搬移舊資料。
    * @returns {Promise<void>} 空間不足時 reject 且不更動資料，可用 isQuotaError 與 error.reason 判斷

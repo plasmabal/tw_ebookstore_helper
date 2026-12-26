@@ -53,6 +53,20 @@ describe('updateBooks：欄位更新', () => {
     expect(booksIn((await readAll(chrome)).sync)).toEqual([]);
   });
 
+  test('undefined 視為未列出；型別錯誤或 other 帶入書籍資料時拋錯，不更動資料', async () => {
+    const chrome = createDevice({ sync: { ...EMPTY_LEGACY, wb_1: { n: '備註', t: ['a'], r: 5 } } });
+    const before = await readAll(chrome);
+    await openPage(chrome).updateBooks(() => ({ books: { 1: { n: undefined, t: undefined, r: undefined } }, other: { wishlistTagTemplates: undefined } }));
+    expect(await readAll(chrome)).toEqual(before);
+    for (const change of [
+      { books: { 1: { n: 123 } } }, { books: { 1: { t: 'a' } } }, { books: { 1: { r: '5' } } }, { books: { 1: undefined } }, { books: { 1: '備註' } },
+      { other: { wishlistRemarks: { 1: 'x' } } }, { other: { wb_1: { n: 'x' } } }
+    ]) {
+      await expect(openPage(chrome).updateBooks(() => change)).rejects.toThrow(TypeError);
+      expect(await readAll(chrome)).toEqual(before);
+    }
+  });
+
   test('other 與書籍在同一次 set 寫入，callback 可讀到其他 key', async () => {
     const chrome = createDevice({ sync: { wishlistTagTemplates: ['舊'] } });
     const writes = [];
@@ -117,6 +131,27 @@ describe('updateBooks：欄位更新', () => {
     const before = await remarksOf(chrome);
     await expect(openPage(chrome, failOn(method)).updateBooks(() => ({ books: { [id15(0)]: { n: '' , t: ['t'] }, 2: null }, other: { wishlistTagTemplates: ['a'] } }))).rejects.toThrow('quota');
     expect(await remarksOf(chrome)).toEqual(before);
+  });
+});
+
+describe('sync.remove 失敗', () => {
+  test('已寫入的內容不會被 local 的舊內容併回，未刪除的書維持原狀', async () => {
+    const chrome = createDevice({
+      sync: { ...EMPTY_LEGACY, ...range(490, i => [`wb_${id15(i)}`, { n: 'x' }]) },
+      local: { wishlistLocalMerged: true, wishlistUnsynced: { 1: { n: '舊備註' }, 2: { n: '待刪' }, 3: { n: '無關' } } }
+    });
+    const change = () => ({ books: { [id15(0)]: null, 1: { n: '', t: ['新標籤'] }, 2: null } });
+    await expect(openPage(chrome, failOn('sync.remove')).updateBooks(change)).rejects.toThrow('quota');
+    const { data } = await openPage(chrome).readBooks();
+    expect(data.wishlistTags).toEqual({ 1: ['新標籤'] });
+    expect(data.wishlistRemarks).toEqual({ ...range(490, i => [id15(i), 'x']), 2: '待刪', 3: '無關' });
+  });
+
+  test('只有刪除時，內容完全不變', async () => {
+    const chrome = createDevice({ sync: { ...EMPTY_LEGACY, wb_1: { n: 'a' } }, local: { wishlistLocalMerged: true, wishlistUnsynced: { 2: { n: 'x'.repeat(8180) } } } });
+    const before = await readAll(chrome);
+    await expect(openPage(chrome, failOn('sync.remove')).updateBooks(() => ({ books: { 1: null, 2: null } }))).rejects.toThrow('quota');
+    expect(await readAll(chrome)).toEqual(before);
   });
 });
 
@@ -185,6 +220,44 @@ describe('搬移', () => {
     const lost = createDevice({ sync: { schemaVersion: '0.2.0' }, local: done });
     await openPage(lost).updateBooks();
     expect(await remarksOf(lost)).toEqual(stale.wishlistRemarks);
+  });
+
+  test('救回從未搬移成功的 local 時，任一寫入前後中斷，放不下的書都不會消失', async () => {
+    const seed = { sync: { schemaVersion: '0.2.0' }, local: { localToSyncMigrated: true, wishlistRemarks: range(492, i => [id15(i), 'a']) } };
+    let steps = 0;
+    await openPage(createDevice(seed), { beforeWrite: (order) => { steps = order; } }).updateBooks();
+    expect(steps).toBeGreaterThan(1);
+    for (const hook of ['beforeWrite', 'afterWrite']) {
+      for (let step = 1; step <= steps; step++) {
+        const chrome = createDevice(seed);
+        await new Promise(reached => {
+          openPage(chrome, { [hook]: (order) => (order === step ? (reached(), new Promise(() => {})) : undefined) }).updateBooks();
+        });
+        await openPage(chrome).updateBooks();
+        const { data, unsynced } = await openPage(chrome).readBooks();
+        expect({ hook, step, unsynced, count: Object.keys(data.wishlistRemarks).length }).toEqual({ hook, step, unsynced: 2, count: 492 });
+      }
+    }
+  });
+
+  test('local 的殘留沒有離開時間時，視為仍在清單中', async () => {
+    const chrome = createDevice({
+      sync: { ...EMPTY_LEGACY, wb_1: { n: 'a', r: 5 }, wb_2: { n: 'b', r: 5 } },
+      local: { wishlistRemarks: { 1: '舊', 2: '舊' }, wishlistRemovedAt: { 2: 3 } }
+    });
+    await openPage(chrome).updateBooks();
+    expect((await readAll(chrome)).sync).toEqual({ ...EMPTY_LEGACY, wb_1: { n: 'a' }, wb_2: { n: 'b', r: 5 } });
+  });
+
+  test('搬移前的副本保留第一份與最近一份', async () => {
+    const chrome = createDevice({ sync: { wishlistRemarks: { 1: '一' } } });
+    for (const text of ['二', '三']) {
+      await openPage(chrome).updateBooks();
+      chrome.storage.sync.applyRemote({ wishlistRemarks: { 1: text } });
+    }
+    await openPage(chrome).updateBooks();
+    const { first, last } = (await readAll(chrome)).local.wishlistBeforeV3;
+    expect([first, last].map(entry => entry.data.sync.wishlistRemarks)).toEqual([{ 1: '一' }, { 1: '三' }]);
   });
 
   test('sync 或 local 的內容型別不符時不會出錯，也不反覆寫入', async () => {
@@ -262,6 +335,32 @@ describe('搬移', () => {
       data = await readAll(chrome);
       expect(data.local.wishlistUnsynced).toEqual({});
       expect(booksIn(data.sync)).toHaveLength(400);
+    });
+
+    test('放不下的長備註不會擋住其他放得下的書', async () => {
+      // z 搬移後會釋出舊 key 的空間，剩餘空間不足 1,000 bytes 時仍放得下
+      const chrome = createDevice({
+        sync: { wishlistRemarks: { z: 'z'.repeat(1000) }, ...range(33, i => [`wb_${id15(i)}`, { n: 'x'.repeat(3000) }]) },
+        local: { wishlistLocalMerged: true, wishlistUnsynced: { a: { n: 'x'.repeat(6000) }, b: { n: '中' } } }
+      });
+      await openPage(chrome).updateBooks();
+      const { sync, local } = await readAll(chrome);
+      expect(sync).toMatchObject({ ...EMPTY_LEGACY, wb_z: { n: 'z'.repeat(1000) }, wb_b: { n: '中' } });
+      expect(Object.keys(local.wishlistUnsynced)).toEqual(['a']);
+    });
+
+    test('標記離開時略過放不下的書，不影響同一批的其他變更；取消標記則直接套用', async () => {
+      const chrome = createDevice({
+        sync: { ...EMPTY_LEGACY, wishlistRemarks: { 1: '舊 key' }, wishlistRemovedAt: { 1: 5 }, ...range(490, i => [`wb_${id15(i)}`, { n: 'a' }]) },
+        local: { wishlistLocalMerged: true, wishlistUnsynced: { 2: { n: '本機', r: 5 }, 3: { n: '本機' } } }
+      });
+      await openPage(chrome).updateBooks(() => ({ books: { 1: { r: NOW }, 2: { r: NOW }, 3: { r: NOW }, [id15(0)]: { r: NOW } } }));
+      expect((await openPage(chrome).readBooks()).data.wishlistRemovedAt).toEqual({ 1: 5, 2: 5, [id15(0)]: NOW });
+      await openPage(chrome).updateBooks(() => ({ books: { 1: { r: null }, 2: { r: null }, 3: { r: null } } }));
+      const { data, unsynced } = await openPage(chrome).readBooks();
+      expect(data.wishlistRemovedAt).toEqual({ [id15(0)]: NOW });
+      expect(data.wishlistRemarks).toMatchObject({ 1: '舊 key', 2: '本機', 3: '本機' });
+      expect(unsynced).toBe(3);
     });
 
     test('刪除與編輯留在 local 的書', async () => {
@@ -359,6 +458,60 @@ describe('容量', () => {
     expect(Object.keys(await remarksOf(chrome))).toHaveLength(481);
   });
 
+  describe('同步進來的資料超過 Chrome 的上限', () => {
+    const over = (extra = {}) => {
+      const chrome = createDevice({ sync: { ...EMPTY_LEGACY, wishlistTagTemplates: ['很長的標籤一', '很長的標籤二'] } });
+      chrome.storage.sync.applyRemote({ ...range(520, i => [`wb_${id15(i)}`, { n: `備註${i}`, t: ['t'] }]), ...extra });
+      return chrome;
+    };
+
+    test.each([
+      ['孤立的離開時間', { wishlistRemovedAt: { 9: 5 } }, []],
+      ['空的標籤', { wishlistTags: { 9: [] } }, []],
+      ['缺少舊 key', {}, ['wishlistRemovedAt']],
+      ['尚未搬移的舊資料', { wishlistRemarks: { 9: '舊' } }, []]
+    ])('%s需要整理時，仍可逐步刪除到恢復正常', async (_name, extra, missing) => {
+      const chrome = over(extra);
+      chrome.storage.sync.applyRemote({}, missing);
+      for (let start = 0; start < 60; start += 5) {
+        await openPage(chrome).updateBooks(() => ({ books: range(5, i => [id15(start + i), null]) }));
+      }
+      await openPage(chrome).updateBooks(setNote('1', '新'));
+      expect((await readAll(chrome)).sync).toMatchObject({ ...EMPTY_LEGACY, wb_1: { n: '新' } });
+    });
+
+    test('刪除後仍超過上限時，連同其他寫入一起拒絕，資料不變', async () => {
+      const chrome = over();
+      const before = await readAll(chrome);
+      const beforeWrite = jest.fn();
+      for (const change of [
+        { books: { [id15(0)]: null, [id15(1)]: { n: '短' } } },
+        { books: { [id15(0)]: null }, other: { wishlistTagTemplates: [] } }
+      ]) {
+        await expect(openPage(chrome, { beforeWrite }).updateBooks(() => change)).rejects.toMatchObject({ reason: 'total' });
+      }
+      expect(beforeWrite).not.toHaveBeenCalled();
+      expect(await readAll(chrome)).toEqual(before);
+    });
+  });
+
+  test('超過 490 本但未達 Chrome 上限時，不增加本數的變更仍可寫入', async () => {
+    const chrome = fill(491, () => ({ n: 'a', t: ['孤兒'] }));
+    await openPage(chrome).updateBooks(() => ({ books: { [id15(0)]: { t: [] } }, other: { wishlistTagTemplates: ['孤兒孤兒孤兒孤兒'] } }));
+    expect((await readAll(chrome)).sync.wishlistTagTemplates).toEqual(['孤兒孤兒孤兒孤兒']);
+    await expect(openPage(chrome).updateBooks(setNote('1', 'b'))).rejects.toMatchObject({ reason: 'total' });
+  });
+
+  test('名單用掉預留空間後，放不下的離開標記以 total 拒絕，資料不變', async () => {
+    const chrome = fill(480, () => ({ n: 'x'.repeat(150) }));
+    let size = 8000;
+    for (let i = 0; size > 0; i++) await chrome.storage.sync.set({ [`list${i}`]: 'y'.repeat(size) }).catch(() => { size -= 500; i--; });
+    const before = await readAll(chrome);
+    await expect(openPage(chrome).updateBooks(() => ({ books: range(480, i => [id15(i), { r: NOW }]) }))).rejects.toMatchObject({ reason: 'total' });
+    expect(await readAll(chrome)).toEqual(before);
+    await openPage(chrome).updateBooks(() => ({ books: { [id15(0)]: null } }));
+  });
+
   describe('整批替換', () => {
     const olds = range(400, i => [`wb_${id15(i)}`, { n: `舊${i}` }]);
     const replace = () => ({ books: { ...range(400, i => [id15(i), null]), ...range(400, i => [id15(1000 + i), { n: `新${i}` }]) } });
@@ -378,6 +531,52 @@ describe('容量', () => {
       await expect(page.updateBooks(replace)).rejects.toThrow('暫時失敗');
       await openPage(chrome).updateBooks();
       expect((await readAll(chrome)).sync).toEqual({ ...EMPTY_LEGACY, ...olds });
+    });
+
+    test('移除舊書失敗時，資料完全不變', async () => {
+      const chrome = createDevice({ sync: { ...EMPTY_LEGACY, ...olds }, local: { wishlistLocalMerged: true, wishlistUnsynced: { 1: { n: 'x'.repeat(8180) } } } });
+      const before = await readAll(chrome);
+      await expect(openPage(chrome, failOn('sync.remove')).updateBooks(replace)).rejects.toThrow('quota');
+      expect(await readAll(chrome)).toEqual(before);
+    });
+
+    test('本機另有放不下的書時，替換後與任一步驟中斷後都不會遺失', async () => {
+      const long = 'x'.repeat(8180);
+      const seed = { sync: { ...EMPTY_LEGACY, ...olds }, local: { wishlistLocalMerged: true, wishlistUnsynced: { 1: { n: long } } } };
+      for (const hook of ['beforeWrite', 'afterWrite']) {
+        for (let step = 1; step <= 4; step++) {
+          const chrome = createDevice(seed);
+          await new Promise(reached => {
+            openPage(chrome, { [hook]: (order) => (order === step ? (reached(), new Promise(() => {})) : undefined) }).updateBooks(replace);
+          });
+          expect((await remarksOf(chrome))['1']).toBe(long);
+        }
+      }
+      const chrome = createDevice(seed);
+      await openPage(chrome).updateBooks(replace);
+      expect((await readAll(chrome)).local.wishlistUnsynced).toEqual({ 1: { n: long } });
+    });
+
+    test('保留的書改了內容：寫入與放回都失敗時，不會變回舊內容', async () => {
+      const chrome = createDevice({ sync: { ...EMPTY_LEGACY, ...olds, wb_1: { n: '舊', t: ['舊標籤'] } } });
+      const change = () => ({ books: { ...replace().books, 1: { n: '新', t: [] } } });
+      await expect(openPage(chrome, failOn('sync.set')).updateBooks(change)).rejects.toThrow('quota');
+      await openPage(chrome).updateBooks();
+      expect((await readAll(chrome)).sync.wb_1).toEqual({ n: '新' });
+    });
+
+    test('因總量（而非本數）超過上限時也能完成', async () => {
+      const chrome = fill(30, () => ({ n: note(0) }));
+      await openPage(chrome).updateBooks(() => ({ books: { ...range(30, i => [id15(i), null]), ...range(30, i => [id15(1000 + i), { n: note(1) }]) } }));
+      expect(await remarksOf(chrome)).toEqual(range(30, i => [id15(1000 + i), note(1)]));
+    });
+
+    test('其他 key 超過 8KB 時在寫入前拒絕', async () => {
+      const chrome = createDevice({ sync: { ...EMPTY_LEGACY, ...olds } });
+      const beforeWrite = jest.fn();
+      await expect(openPage(chrome, { beforeWrite }).updateBooks(() => ({ ...replace(), other: { publisherBlacklist: 'y'.repeat(8200) } })))
+        .rejects.toMatchObject({ reason: 'item', key: 'publisherBlacklist' });
+      expect(beforeWrite).not.toHaveBeenCalled();
     });
 
     test('放回舊書也失敗時，新內容留在本機並於下次載入寫入', async () => {
