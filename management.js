@@ -5,19 +5,15 @@ const LIST_KEYS = window.TEH.LIST_KEYS;
 const SCHEMA_VERSIONS = ['0.1.0', '0.2.0'];
 const CURRENT_SCHEMA = '0.2.0';
 
-// 統一的 sync 更新：每次都重新讀取最新資料再修改，避免用畫面上的舊資料覆蓋
-// 其他分頁或裝置的變更。buildUpdates 回傳要寫入的內容，回傳 null 代表不需寫入。
-// 失敗（如超過空間上限）時提示使用者。
+const { findItemIndex, assertNoDuplicates, withAliases } = window.TEH.lists;
+
+// 以最新資料修改名單（見 teh-lists.js 的 update）；失敗（如超過空間上限）時提示使用者
 async function updateSync(keys, buildUpdates, onSuccess) {
   let updates;
   try {
-    updates = await window.TEH.withSyncLock(async () => {
-      const result = buildUpdates(await window.TEH.readSync(keys));
-      if (result) await window.TEH.writeSync(result);
-      return result;
-    });
+    updates = await window.TEH.lists.update(keys, buildUpdates);
   } catch (e) {
-    alertSaveError(e, '每份名單 8 KB，所有資料合計 100 KB');
+    alertSaveError(e);
     return;
   }
   if (updates && onSuccess) onSuccess();
@@ -37,33 +33,14 @@ async function updateWishlist(buildChanges, onSuccess) {
 }
 
 function alertSaveError(error, limits) {
-  alert(window.TEH.isQuotaError(error)
-    ? `❌ 儲存失敗：資料量超過同步儲存空間限制（${limits}），請刪減部分條目或備註後再試。`
-    : `❌ 儲存失敗：${error.message}`);
+  alert(`❌ ${window.TEH.lists.errorMessage(error, limits)}`);
 }
 
-// 在最新清單中找出畫面上的條目：優先找內容完全相同的，其次找同名的；找不到回傳 -1
-function findItemIndex(list, item) {
-  const exact = list.findIndex(i => JSON.stringify(i) === JSON.stringify(item));
-  return exact !== -1 ? exact : list.findIndex(i => i.name === item.name);
-}
-
-const namesOf = (item) => [item.name, ...(item.aliases || [])];
-
-/** 組成要儲存的條目；沒有別名時省略 aliases */
+/** 組成要儲存的條目 */
 function buildItem(nameInput, aliasInput, noteInput, tagInput) {
   const name = nameInput.value.trim();
   const aliases = aliasInput.getTags({ includePending: true }).filter(alias => alias !== name);
-  return { name, ...(aliases.length && { aliases }), note: noteInput.value.trim(), tags: tagInput.getTags() };
-}
-
-/** 名稱或別名已被同一份名單的其他條目使用時拋出錯誤；只檢查這次新增的名稱，原本就重複的舊條目仍可編輯 */
-function assertNoDuplicates(others, item, previous) {
-  const added = namesOf(item).filter(name => !previous || !namesOf(previous).includes(name));
-  for (const name of added) {
-    const owner = others.find(other => namesOf(other).includes(name));
-    if (owner) throw new Error(`「${name}」已經在這份名單的「${owner.name}」中。`);
-  }
+  return withAliases({ name, note: noteInput.value.trim(), tags: tagInput.getTags() }, aliases);
 }
 
 // Shared tag pool - mutated in loadSettings(), read by createTagChipInput()

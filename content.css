@@ -513,3 +513,155 @@ li.teh-filtered-out {
   z-index: 2147483647;
   max-width: 80vw;
 }
+
+/* 書籍頁：名單按鈕與視窗（浮在頁面上層） */
+.teh-list-btn {
+  position: absolute;
+  display: none;
+  box-sizing: border-box;
+  width: 20px;
+  height: 20px;
+  min-width: 0;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  border: 1px solid #fff;
+  border-radius: 50%;
+  background: #4caf50;
+  color: #fff;
+  font: 700 12px/18px sans-serif;
+  text-align: center;
+  cursor: pointer;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.3);
+  z-index: 2147483646;
+}
+
+.teh-list-panel {
+  position: absolute;
+  box-sizing: border-box;
+  width: 290px;
+  padding: 12px;
+  border: 1px solid #ddd;
+  border-radius: 8px;
+  background: #fff;
+  color: #333;
+  font: 14px/1.5 sans-serif;
+  text-align: left;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
+  z-index: 2147483647;
+}
+
+.teh-list-panel-type {
+  margin-right: 6px;
+  color: #888;
+  font-size: 12px;
+}
+
+.teh-list-panel-name,
+.teh-list-match-note,
+.teh-list-match-tags {
+  overflow-wrap: anywhere;
+}
+
+.teh-list-match {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid #eee;
+}
+
+.teh-list-match-title {
+  font-weight: 700;
+}
+
+.teh-list-match-note {
+  max-height: 120px;
+  overflow-y: auto;
+  color: #555;
+  white-space: pre-wrap;
+}
+
+.teh-list-match-tags,
+.teh-list-alias-label {
+  color: #888;
+  font-size: 12px;
+}
+
+.teh-list-note,
+.teh-list-alias-select {
+  box-sizing: border-box;
+  margin: 0;
+  border: 1px solid #ddd;
+  border-radius: 4px;
+  background: #fff;
+  color: #333;
+  font: 14px/1.4 sans-serif;
+}
+
+.teh-list-note {
+  display: block;
+  width: 100%;
+  height: 60px;
+  margin-top: 8px;
+  padding: 6px 8px;
+  resize: vertical;
+}
+
+.teh-list-actions,
+.teh-list-alias-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.teh-list-alias-label {
+  margin-top: 12px;
+  padding-top: 8px;
+  border-top: 1px solid #eee;
+}
+
+.teh-list-alias-row {
+  flex-wrap: nowrap;
+  margin-top: 4px;
+}
+
+.teh-list-alias-select {
+  flex: 1;
+  min-width: 0;
+  height: 30px;
+  padding: 0 4px;
+}
+
+.teh-list-action {
+  flex-shrink: 0;
+  height: 30px;
+  margin: 0;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 4px;
+  background: #eee;
+  color: #333;
+  font: 13px/30px sans-serif;
+  cursor: pointer;
+}
+
+.teh-list-action:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.teh-list-add-black {
+  background: #555;
+  color: #fff;
+}
+
+.teh-list-add-white {
+  background: #4caf50;
+  color: #fff;
+}
+
+.teh-list-panel-error {
+  margin-top: 8px;
+  color: #b3261e;
+  font-size: 13px;
+}

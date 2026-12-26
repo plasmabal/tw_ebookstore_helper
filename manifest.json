@@ -22,10 +22,12 @@
         "teh-constants.js",
         "teh-sync.js",
         "teh-books.js",
+        "teh-lists.js",
         "sites.js",
         "teh-chip-input.js",
         "teh-storage.js",
         "teh-blacklist.js",
+        "teh-list-panel.js",
         "teh-price.js",
         "teh-wishlist.js",
         "content.js"

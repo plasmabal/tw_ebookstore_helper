@@ -39,9 +39,7 @@ window.TEH.state = {
     // 名稱與別名都用來比對。防禦：跳過 name 或別名非字串的異常條目，避免單筆壞資料癱瘓整個 content script
     const getNames = (list) => (list || [])
       .filter(item => item && typeof item.name === 'string')
-      .flatMap(item => [item.name, ...(Array.isArray(item.aliases) ? item.aliases : [])])
-      .filter(name => typeof name === 'string')
-      .map(name => name.trim());
+      .flatMap(window.TEH.lists.namesOf);
     if ('publisherBlacklist' in res) cachedLists.black.publisher = getNames(res.publisherBlacklist);
     if ('authorBlacklist'    in res) cachedLists.black.author    = getNames(res.authorBlacklist);
     if ('publisherWhitelist' in res) cachedLists.white.publisher = getNames(res.publisherWhitelist);

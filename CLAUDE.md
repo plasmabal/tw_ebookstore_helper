@@ -55,6 +55,8 @@ manifest.json          # 宣告 content scripts、permissions、options page
 sites.js               # 各平台 site config（偵測、選擇器、getPriceInfo）→ 定義 window.TEH
 teh-sync.js            # content script 與 options page 共用的 sync 儲存邏輯（名單與設定）
 teh-books.js           # 待購清單備註與標籤的儲存（每本書一個 key），兩端共用
+teh-lists.js           # 黑白名單的共用規則（比對名稱與別名、重複檢查、寫入），兩端共用
+teh-list-panel.js      # 書籍頁上直接管理名單的按鈕與視窗
 content.js             # 主要 content script，注入所有 UI 功能
 management.js/html     # Options page（黑白名單 CRUD、Tag 管理、備份還原）
 popup.js/html          # 點擊 extension icon 的小視窗

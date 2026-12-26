@@ -105,6 +105,7 @@ if (typeof window !== 'undefined') (function() {
   function run(refreshExisting = false) {
     window.TEH.price.inject(site);
     window.TEH.blacklist.check(site);
+    window.TEH.listPanel.refresh(site);
     window.TEH.wishlist.handleButton();
     window.TEH.wishlist.inject(refreshExisting);
     window.TEH.wishlist.injectDetailNote();

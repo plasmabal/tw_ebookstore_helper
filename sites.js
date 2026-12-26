@@ -77,6 +77,7 @@
         // 詳情頁模式 (URL 包含 /book/)
         if (path.match(/\/book\/\d+/)) {
           return {
+            isBookPage: true,
             blocks: [
               {
                 selector: '.book-detail-info',
@@ -119,6 +120,7 @@
         // 商品詳情頁
         if (path.includes('/products/')) {
           return {
+            isBookPage: true,
             blocks: [
               {
                 selector: '.type02_p01_wrap',
@@ -156,6 +158,7 @@
         // 書籍詳情頁
         if (path.includes('/ebook/')) {
           return {
+            isBookPage: true,
             blocks: [
               {
                 selector: '[data-testid="book-metadata-details"]',
