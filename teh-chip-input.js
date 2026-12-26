@@ -10,9 +10,12 @@
  *   placeholder     — input placeholder 文字
  *   maxSuggestions  — 最多顯示幾筆建議（預設 5）
  *   initialTags     — 初始標籤陣列
+ *   maxLength       — 單一標籤的字數上限（預設 20）
+ *   splitOnComma    — 輸入逗號時是否視為確認（預設 true）
  *
  * 回傳 wrapper DOM element，附有：
  *   wrapper.getTags()  → 目前標籤陣列（複本）
+ *   wrapper.getTags({ includePending: true }) → 連同尚未按 Enter 確認的文字
  *   wrapper.reset()    → 清空所有標籤與 input
  */
 window.TEH = window.TEH || {};
@@ -22,7 +25,9 @@ window.TEH.createChipInput = function({
   getSuggestions,
   placeholder = '新增標籤…',
   maxSuggestions = 5,
-  initialTags = []
+  initialTags = [],
+  maxLength = 20,
+  splitOnComma = true
 }) {
   const tags = [...initialTags];
 
@@ -36,7 +41,7 @@ window.TEH.createChipInput = function({
   textInput.type = 'text';
   textInput.className = classes.textInput;
   textInput.placeholder = placeholder;
-  textInput.maxLength = 20;
+  textInput.maxLength = maxLength;
 
   const dropdown = document.createElement('ul');
   dropdown.className = classes.dropdown;
@@ -70,7 +75,7 @@ window.TEH.createChipInput = function({
   }
 
   function addTag(value) {
-    const tag = value.trim().slice(0, 20);
+    const tag = value.trim().slice(0, maxLength);
     if (!tag || tags.includes(tag)) { textInput.value = ''; return; }
     tags.push(tag);
     renderChips();
@@ -130,7 +135,7 @@ window.TEH.createChipInput = function({
       return;
     }
     if (e.key === 'Escape') { hideDropdown(); return; }
-    if (e.key === 'Enter' || e.key === ',') {
+    if (e.key === 'Enter' || (splitOnComma && e.key === ',')) {
       e.preventDefault();
       if (isOpen && highlightedIdx >= 0) addTag(items[highlightedIdx].textContent);
       else addTag(textInput.value);
@@ -143,7 +148,10 @@ window.TEH.createChipInput = function({
   renderChips();
   wrapper.appendChild(chipsRow);
   wrapper.appendChild(dropdown);
-  wrapper.getTags = () => [...tags];
+  wrapper.getTags = ({ includePending = false } = {}) => {
+    const pending = includePending ? textInput.value.trim() : '';
+    return pending && !tags.includes(pending) ? [...tags, pending] : [...tags];
+  };
   wrapper.reset = () => { tags.splice(0); renderChips(); textInput.value = ''; };
 
   return wrapper;

@@ -48,6 +48,24 @@ function findItemIndex(list, item) {
   return exact !== -1 ? exact : list.findIndex(i => i.name === item.name);
 }
 
+const namesOf = (item) => [item.name, ...(item.aliases || [])];
+
+/** 組成要儲存的條目；沒有別名時省略 aliases */
+function buildItem(nameInput, aliasInput, noteInput, tagInput) {
+  const name = nameInput.value.trim();
+  const aliases = aliasInput.getTags({ includePending: true }).filter(alias => alias !== name);
+  return { name, ...(aliases.length && { aliases }), note: noteInput.value.trim(), tags: tagInput.getTags() };
+}
+
+/** 名稱或別名已被同一份名單的其他條目使用時拋出錯誤；只檢查這次新增的名稱，原本就重複的舊條目仍可編輯 */
+function assertNoDuplicates(others, item, previous) {
+  const added = namesOf(item).filter(name => !previous || !namesOf(previous).includes(name));
+  for (const name of added) {
+    const owner = others.find(other => namesOf(other).includes(name));
+    if (owner) throw new Error(`「${name}」已經在這份名單的「${owner.name}」中。`);
+  }
+}
+
 // Shared tag pool - mutated in loadSettings(), read by createTagChipInput()
 let listTagPool = [];
 
@@ -192,6 +210,25 @@ function createTagChipInput(initialTags = []) {
   });
 }
 
+function createAliasInput(initialAliases = []) {
+  return window.TEH.createChipInput({
+    classes: {
+      wrapper:         'tag-chip-input-wrapper alias-input-wrapper',
+      chipsRow:        'tag-chips-row',
+      textInput:       'alias-text-input',
+      dropdown:        'tag-autocomplete-dropdown',
+      chip:            'tag-chip',
+      chipRemove:      'tag-chip-remove',
+      ariaRemoveLabel: (alias) => `移除別名 ${alias}`
+    },
+    getSuggestions: () => [],
+    placeholder: '別名：其他網站的寫法 (選填，Enter 確認)…',
+    initialTags: initialAliases,
+    maxLength: 100,
+    splitOnComma: false // 外文名稱可能含逗號
+  });
+}
+
 // --- List Rendering ---
 
 function renderList(container, items, storageKey) {
@@ -220,7 +257,17 @@ function buildDisplayRow(item, storageKey, li) {
   const nameSpan = document.createElement('span');
   nameSpan.className = 'item-name';
   nameSpan.textContent = item.name;
-  contentDiv.appendChild(nameSpan);
+
+  const heading = document.createElement('div');
+  heading.className = 'item-heading';
+  heading.appendChild(nameSpan);
+  if (item.aliases?.length) {
+    const aliasSpan = document.createElement('span');
+    aliasSpan.className = 'item-aliases';
+    aliasSpan.textContent = `別名：${item.aliases.join('、')}`;
+    heading.appendChild(aliasSpan);
+  }
+  contentDiv.appendChild(heading);
 
   if (item.note) {
     const noteSpan = document.createElement('span');
@@ -283,6 +330,8 @@ function buildEditRow(item, storageKey, li) {
   nameInput.value = item.name;
   nameInput.placeholder = '名稱 (必填)';
 
+  const aliasInput = createAliasInput(item.aliases);
+
   const noteTextarea = document.createElement('textarea');
   noteTextarea.className = 'edit-note-textarea';
   noteTextarea.value = item.note || '';
@@ -298,12 +347,12 @@ function buildEditRow(item, storageKey, li) {
   saveBtn.className = 'btn-save-edit';
   saveBtn.textContent = '儲存';
   saveBtn.addEventListener('click', () => {
-    const newName = nameInput.value.trim();
-    if (!newName) return;
-    const edited = { name: newName, note: noteTextarea.value.trim(), tags: tagInput.getTags() };
+    const edited = buildItem(nameInput, aliasInput, noteTextarea, tagInput);
+    if (!edited.name) return;
     updateSync([storageKey], (res) => {
       const list = res[storageKey] || [];
       const index = findItemIndex(list, item);
+      assertNoDuplicates(list.filter((_, i) => i !== index), edited, item);
       // 條目已在別處刪除時重新加入，不丟棄使用者剛編輯的內容
       return { [storageKey]: index === -1 ? [...list, edited] : list.with(index, edited) };
     }, () => {
@@ -325,6 +374,7 @@ function buildEditRow(item, storageKey, li) {
   actionsDiv.appendChild(cancelBtn);
 
   row.appendChild(nameInput);
+  row.appendChild(aliasInput);
   row.appendChild(noteTextarea);
   row.appendChild(tagInput);
   row.appendChild(actionsDiv);
@@ -340,10 +390,12 @@ function setupSection(inputId, noteId, buttonId, storageKey) {
   const note   = document.getElementById(noteId);
   const button = document.getElementById(buttonId);
 
+  const aliasInput = createAliasInput();
+  input.after(aliasInput);
   const tagInput = createTagChipInput();
   button.before(tagInput);
 
-  const doAdd = () => addItem(input, note, tagInput, storageKey);
+  const doAdd = () => addItem(input, aliasInput, note, tagInput, storageKey);
   // keydown + isComposing：避免中文輸入法 Enter 選字時提前送出
   // Shift+Enter 保留給備註欄換行
   const onEnter = (e) => {
@@ -356,18 +408,17 @@ function setupSection(inputId, noteId, buttonId, storageKey) {
   note.addEventListener('keydown',  onEnter);
 }
 
-function addItem(input, note, tagInput, storageKey) {
-  const name    = input.value.trim();
-  const noteVal = note.value.trim();
-  const tags    = tagInput.getTags();
-  if (!name) return;
+function addItem(input, aliasInput, note, tagInput, storageKey) {
+  const item = buildItem(input, aliasInput, note, tagInput);
+  if (!item.name) return;
 
   updateSync([storageKey], (res) => {
     const list = res[storageKey] || [];
-    if (list.some(i => i.name === name)) return null;
-    return { [storageKey]: [...list, { name, note: noteVal, tags }] };
+    assertNoDuplicates(list, item);
+    return { [storageKey]: [...list, item] };
   }, () => {
     input.value = '';
+    aliasInput.reset();
     note.value  = '';
     tagInput.reset();
     loadSettings();
@@ -749,6 +800,7 @@ function handleImport(file) {
         return list.every(item => item && typeof item === 'object' &&
           typeof item.name === 'string' &&
           (item.note === undefined || typeof item.note === 'string') &&
+          (item.aliases === undefined || isStringArray(item.aliases)) &&
           (item.tags === undefined || isStringArray(item.tags)));
       };
 

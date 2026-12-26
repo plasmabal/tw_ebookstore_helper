@@ -65,7 +65,7 @@ popup.js/html          # 點擊 extension icon 的小視窗
 **跨裝置同步**：所有資料存於 `chrome.storage.sync`，同一 Chrome 帳號的多台裝置自動同步
 
 **Storage schema（v0.2.0）**：
-- `publisherBlacklist / authorBlacklist / publisherWhitelist / authorWhitelist`：`[{ name, note, tags[] }]`
+- `publisherBlacklist / authorBlacklist / publisherWhitelist / authorWhitelist`：`[{ name, aliases[]?, note, tags[] }]`（沒有別名時省略 `aliases`）
 - `wb_<bookId>`：`{ n: 備註, t: 標籤[], r: 離開待購清單的時間（ms） }`，沒有的欄位省略；離開滿 30 天才清除
 - `wishlistRemarks / wishlistTags / wishlistRemovedAt`：0.6.0 以前的格式，搬移後保留 `{}`，不可移除（舊版裝置會把「沒有該 key」視為從未搬移）
 - `wishlistTagTemplates`：`string[]`

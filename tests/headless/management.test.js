@@ -60,7 +60,8 @@ describe('名單管理', () => {
     const page = await openManagement({ sync: testData });
     await page.type('#pub-input', '典石成金工作室');
     await page.click('#add-pub');
-    // 再新增一筆有效資料；它寫入時，前一筆必定已處理完
+    await waitUntil(() => page.dialogs.length, 'alert 未出現');
+    expect(page.dialogs[0]).toContain('「典石成金工作室」已經在這份名單');
     await retype(page, '#pub-input', '另一家');
     await page.click('#add-pub');
     const data = await waitForSync(page, d => d.publisherBlacklist.some(i => i.name === '另一家'));
