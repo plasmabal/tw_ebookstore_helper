@@ -1,0 +1,9 @@
+{
+  "manifest_version": 3,
+  "name": "TEH 同步測試（只含假資料）",
+  "version": "1.0",
+  "description": "驗證 teh-books.js 在兩個 Chrome 之間的實際同步行為。測試完請移除。",
+  "permissions": ["storage", "proxy"],
+  "host_permissions": ["http://127.0.0.1/*"],
+  "options_page": "page.html"
+}

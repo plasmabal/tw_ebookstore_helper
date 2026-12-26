@@ -18,6 +18,7 @@
 | 設定頁的行為 | `tests/headless/`，用 `openManagement` |
 | 只有真擴充功能才有的行為 | `tests/extension/`（盡量少放，會搶 focus） |
 | 網站是否改版 | `tests/*.test.js`（e2e 組） |
+| 兩台裝置之間的實際同步 | `tests/sync/`（不屬於 Jest，需登入 Google 帳號，步驟見其 `README.md`） |
 
 ### 範例
 
