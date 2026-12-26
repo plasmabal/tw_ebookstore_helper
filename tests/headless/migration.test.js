@@ -183,6 +183,16 @@ describe('舊資料超過 8KB、仍有部分留在本機時', () => {
   });
 });
 
+test('設定頁：名單搬移未完成時匯入備份，不標記 schema 遷移完成', async () => {
+  const page = await openManagement({ waitForInit: false, local: { authorBlacklist: [{ name: '放不下', note: 'x'.repeat(9000) }] } });
+  await page.waitForSelector('#author-list .item-name', { timeout: 5000 });
+  await page.evaluate(() => handleImport(new File(['{"publisherBlacklist":[{"name":"還原"}]}'], 'b.json')));
+  await waitUntil(() => page.dialogs.length === 2, '匯入結果未出現');
+  const sync = await getSync(page);
+  expect(sync.publisherBlacklist).toEqual([{ name: '還原' }]);
+  expect(sync).not.toHaveProperty('schemaVersion');
+});
+
 describe('首次搬移的提示', () => {
   const sync = { schemaVersion: '0.2.0', wishlistRemarks: { '1': '甲' } };
   const openStore = (options) => openSite({ ...options, url: 'https://readmoo.com/contributor/1', html: '<h1>作者</h1>' });

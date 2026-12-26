@@ -69,12 +69,15 @@ window.TEH.state = {
       : '⚠️ 備註儲存失敗：同步空間已滿（最多 490 本書，所有資料合計 100 KB），請先刪除部分備註或名單';
   }
 
-  /** 刪除書籍並保留其獨有標籤；空間不足而無法保留標籤時只刪除書籍，否則空間已滿時會無法清理 */
-  async function removeBooks(buildChanges) {
+  /**
+   * 刪除書籍並保留其獨有標籤；空間不足而無法保留標籤時只刪除書籍，否則空間已滿時會無法清理。
+   * isAutomatic：非使用者要求的刪除，若只是常用標籤過長，保留書籍與標籤，留待下次處理。
+   */
+  async function removeBooks(buildChanges, isAutomatic = false) {
     try {
       await window.TEH.updateBooks(buildChanges);
     } catch (e) {
-      if (!window.TEH.isQuotaError(e)) throw e;
+      if (!window.TEH.isQuotaError(e) || (isAutomatic && e.reason === 'item')) throw e;
       await window.TEH.updateBooks(data => ({ books: buildChanges(data).books }));
     }
   }
@@ -108,7 +111,7 @@ window.TEH.state = {
     };
 
     try {
-      await (isRemoval ? removeBooks : window.TEH.updateBooks)(buildChanges);
+      await (isRemoval ? removeBooks(buildChanges) : window.TEH.updateBooks(buildChanges));
     } catch (e) {
       console.warn('[TEH] failed to save wishlist data:', e);
       showErrorToast(saveErrorMessage(e));
@@ -136,7 +139,7 @@ window.TEH.state = {
     const plan = (data) => window.TEH.logic.reconcileRemovedBooks(data, currentIds, Date.now());
     try {
       // 分開寫入並先刪除：空間已滿時，標記失敗不影響清理
-      if (expire) await removeBooks(data => plan(data).removals);
+      if (expire) await removeBooks(data => plan(data).removals, true);
       await window.TEH.updateBooks(data => plan(data).marks);
     } catch (e) {
       console.warn('[TEH] wishlist reconcile failed:', e);

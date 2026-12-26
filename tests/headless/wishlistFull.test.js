@@ -96,13 +96,73 @@ describe('放不下而尚未搬移的書', () => {
   });
 });
 
+describe('設定頁：有放不下的書時', () => {
+  const local = { wishlistRemarks: { '1': 'x'.repeat(9000) }, wishlistTags: { '1': ['甲'], '2': ['甲', '乙'] } };
+  const viewOf = (page) => page.evaluate(async () => (await window.TEH.readBooks()).data);
+  const importJson = async (page, data) => {
+    const count = page.dialogs.length;
+    await page.evaluate(text => handleImport(new File([text], 'b.json')), JSON.stringify(data));
+    await waitUntil(() => page.dialogs.length === count + 2, '匯入結果未出現');
+    return page.dialogs.at(-1);
+  };
+
+  test('刪除標籤套用到所有書', async () => {
+    const page = await openManagement({ local });
+    await page.evaluate(() => deleteWishlistTag('甲'));
+    const data = await viewOf(page);
+    expect(page.dialogs).toEqual([]);
+    expect(data.wishlistTags).toEqual({ '2': ['乙'] });
+    expect(data.wishlistRemarks).toEqual(local.wishlistRemarks);
+  });
+
+  test('可匯入只含標籤的備份，也可匯回剛匯出的完整備份', async () => {
+    const page = await openManagement({ local });
+    expect(await importJson(page, { wishlistTags: { '2': ['新'] } })).toContain('成功');
+    let data = await viewOf(page);
+    expect([data.wishlistRemarks, data.wishlistTags]).toEqual([local.wishlistRemarks, { '2': ['新'] }]);
+
+    expect(await importJson(page, { wishlistRemarks: { ...local.wishlistRemarks, '2': '新增' }, wishlistTags: { '2': ['新'] } })).toContain('成功');
+    data = await viewOf(page);
+    expect([data.wishlistRemarks, data.wishlistTags]).toEqual([{ ...local.wishlistRemarks, '2': '新增' }, { '2': ['新'] }]);
+  });
+});
+
+test('設定頁：常用標籤留在本機時，仍可刪除與改名', async () => {
+  const templates = Array.from({ length: 600 }, (_, i) => `常用標籤${i}`);
+  const page = await openManagement({ local: { wishlistTagTemplates: templates }, waitForInit: false });
+  await page.waitForSelector('#local-data-notice:not([hidden])', { timeout: 5000 });
+  await page.evaluate(async () => { await deleteWishlistTag('常用標籤0'); await renameWishlistTag('常用標籤1', '改名'); });
+  const { wishlistTagTemplates: result } = await page.evaluate(() => window.TEH.readSync(['wishlistTagTemplates']));
+  expect(result).toHaveLength(599);
+  expect(result).toContain('改名');
+  expect(result).not.toContain('常用標籤0');
+  expect(result).not.toContain('常用標籤1');
+});
+
+test('設定頁：超過 Chrome 上限時刪除標籤，先刪除只有該標籤的書並提示', async () => {
+  const seed = { ...toBooks({ wishlistRemarks: filler(520) }), wb_1: { t: ['甲'] }, wb_2: { n: '保留', t: ['甲'] }, wishlistTagTemplates: ['甲'] };
+  const page = await openManagement({ sync: { schemaVersion: '0.2.0' } });
+  await page.evaluate(items => chrome.storage.sync.applyRemote(items), seed);
+  await page.evaluate(() => deleteWishlistTag('甲'));
+  const sync = await getSync(page);
+  expect(sync).not.toHaveProperty('wb_1');
+  expect(sync.wb_2).toEqual({ n: '保留', t: ['甲'] });
+  expect(page.dialogs).toHaveLength(1);
+  expect(page.dialogs[0]).toContain('1 本');
+});
+
 describe('設定頁：空間不足', () => {
   test('標籤改名後放不下時顯示錯誤且不寫入', async () => {
-    const sync = toBooks({ schemaVersion: '0.2.0', wishlistRemarks: { '1': 'x'.repeat(8000) }, wishlistTags: { '1': ['舊'], '2': ['舊'] } });
+    const sync = toBooks({ schemaVersion: '0.2.0', wishlistRemarks: { '1': 'x'.repeat(8110) }, wishlistTags: { '1': ['舊'], '2': ['舊'] } });
     const page = await openManagement({ sync });
-    await page.evaluate(() => renameWishlistTag('舊', '新'.repeat(100)));
+    await page.click('button[data-target="section-wishlist-tags"]');
+    await page.waitForSelector('#wishlist-tag-manager .btn-tag-rename', { timeout: 5000 });
+    await page.click('#wishlist-tag-manager .btn-tag-rename');
+    await retype(page, '.tag-rename-input', '新'.repeat(20)); // 輸入框的長度上限
+    await page.click('.btn-tag-rename-confirm');
     await waitUntil(() => page.dialogs.length, 'alert 未出現');
     expect(page.dialogs[0]).toContain('儲存失敗');
+    expect(await textsOf(page, '.tag-manager-name')).toEqual(['舊']);
     expect(await getSync(page)).toEqual(sync);
   });
 });

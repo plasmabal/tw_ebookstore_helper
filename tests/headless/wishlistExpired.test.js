@@ -27,4 +27,18 @@ describe('離開待購清單滿 30 天', () => {
     expect(data.wishlistTagTemplates).toEqual(['舊標籤']);
     expect(Object.keys(data.wishlistRemovedAt)).toEqual(['88888']);
   });
+
+  test('常用標籤已滿而無法保留獨有標籤時，不刪除該書', async () => {
+    const page = await openWishlist({
+      wishlistTags: { '99999': ['獨有標籤'.repeat(20)] }, wishlistRemovedAt: { '99999': daysAgo(31) },
+      wishlistTagTemplates: Array.from({ length: 80 }, (_, i) => `${i}`.padStart(98, 'x'))
+    });
+    await page.evaluate(() => {
+      const { updateBooks } = window.TEH;
+      window.TEH.updateBooks = (build) => updateBooks(build).catch(e => { window.failedReason = e.reason; throw e; });
+    });
+    await page.waitForFunction(() => window.failedReason, { timeout: 12000 }); // 確認已嘗試清除
+    await new Promise(r => setTimeout(r, 300)); // 驗證「不應發生」，需固定等待
+    expect((await getData(page)).wishlistTags).toEqual({ '99999': ['獨有標籤'.repeat(20)] });
+  });
 });

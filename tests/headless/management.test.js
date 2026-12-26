@@ -443,6 +443,23 @@ describe('備份與還原', () => {
     expect((await getData(page)).wishlistRemarks).toEqual({ '2': '新', '4': 'd' });
   });
 
+  test('只匯入名單時，書籍的離開時間不變', async () => {
+    const page = await openManagement({ sync: toBooks({ ...testData, wishlistRemarks: { '1': 'a' }, wishlistRemovedAt: { '1': 5 } }) });
+    await importText(page, JSON.stringify({ publisherBlacklist: [] }));
+    await waitUntil(() => page.dialogs.length === 2, '成功訊息未出現');
+    expect((await getData(page)).wishlistRemovedAt).toEqual({ '1': 5 });
+  });
+
+  test('舊備份的名單補上 tags 後超過 8KB 時，仍可匯入', async () => {
+    const list = Array.from({ length: 200 }, (_, i) => ({ name: `作者${String(i).padStart(4, '0')}`, note: '' }));
+    const page = await openManagement({ sync: testData });
+    await importText(page, JSON.stringify({ authorBlacklist: list, wishlistRemarks: { '1': '備註' } }));
+    await waitUntil(() => page.dialogs.length === 2, '匯入結果未出現');
+    expect(page.dialogs[1]).toContain('成功');
+    expect(await getData(page)).toMatchObject({ authorBlacklist: list, wishlistRemarks: { '1': '備註' } });
+    await waitUntil(async () => (await namesIn(page, 'author-list')).length === 200, '名單未顯示');
+  });
+
   test('可匯入 490 本書並完整取代既有的 490 本', async () => {
     const books = (offset) => Object.fromEntries(Array.from({ length: 490 }, (_, i) => [String(offset + i), '備註'.repeat(15)]));
     const page = await openManagement({ sync: toBooks({ schemaVersion: '0.2.0', wishlistRemarks: books(1000) }) });
@@ -463,6 +480,7 @@ describe('備份與還原', () => {
   test.each([
     ['不是 JSON',                    'invalid {{{',                                          '無法解析'],
     ['沒有任何有效 key',             { unknownKey: 'value' },                                '不包含有效的備份資料'],
+    ['名單是空值',                   { publisherBlacklist: null },                           'publisherBlacklist 格式不符'],
     ['名單不是物件陣列',             { publisherBlacklist: ['not-an-object'] },              'publisherBlacklist 格式不符'],
     ['name 不是字串',                { publisherBlacklist: [{ name: 123 }] },                'publisherBlacklist 格式不符'],
     ['tags 含非字串',                { authorBlacklist: [{ name: 'A', tags: ['ok', 42] }] }, 'authorBlacklist 格式不符'],

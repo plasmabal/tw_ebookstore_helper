@@ -165,9 +165,9 @@ describe('搬移', () => {
     const after = await readAll(chrome);
     expect(after.sync).toEqual({ ...EMPTY_LEGACY, schemaVersion: '0.2.0', wb_1: { n: 'a' }, wb_2: { n: 'b', t: ['t'], r: 7 }, wb_3: { t: ['u'] } });
     expect(after.local.wishlistBeforeV3.first.data.sync).toEqual(legacy);
-    expect(writes).toEqual(['local.set', 'sync.set']);
+    expect(writes).toEqual(['local.set', 'sync.set', 'local.set']); // 副本、搬移、待顯示的提示
     await openPage(chrome, { beforeWrite }).updateBooks();
-    expect(writes).toHaveLength(2);
+    expect(writes).toHaveLength(3);
   });
 
   test('搬移前即可讀到完整內容', async () => {
@@ -369,11 +369,11 @@ describe('搬移', () => {
         local: { wishlistRemarks: { 1: '一', 2: '二' }, wishlistTags: { 2: ['t'] } }
       });
       await openPage(chrome).updateBooks(() => ({ books: { 1: null } }));
-      await expect(openPage(chrome).updateBooks(setNote('2', '改'))).rejects.toMatchObject({ reason: 'total' });
+      await expect(openPage(chrome).updateBooks(setNote('2', '加長的備註'))).rejects.toMatchObject({ reason: 'total' });
       expect((await readAll(chrome)).local.wishlistUnsynced).toEqual({ 2: { n: '二', t: ['t'] } });
-      await openPage(chrome).updateBooks(() => ({ books: { [id15(0)]: null, 2: { n: '改', t: [] } } }));
+      await openPage(chrome).updateBooks(() => ({ books: { [id15(0)]: null, 2: { n: '加長的備註', t: [] } } }));
       const { sync, local } = await readAll(chrome);
-      expect(sync.wb_2).toEqual({ n: '改' });
+      expect(sync.wb_2).toEqual({ n: '加長的備註' });
       expect(local.wishlistUnsynced).toEqual({});
     });
   });
@@ -709,5 +709,131 @@ describe('隨機操作', () => {
       expect(data.wishlistTags).toEqual(Object.fromEntries(Object.entries(model).filter(([, v]) => v.t).map(([k, v]) => [k, v.t])));
       expect(data.wishlistRemovedAt).toEqual(Object.fromEntries(Object.entries(model).filter(([, v]) => v.r).map(([k, v]) => [k, v.r])));
     }
+  });
+});
+
+describe('放不下的書就地修改', () => {
+  const LONG = 'x'.repeat(8100);
+  const withoutTag = ({ wishlistTags }) => ({
+    books: Object.fromEntries(Object.entries(wishlistTags).map(([id, tags]) => [id, { t: tags.filter(t => t !== '甲') }]))
+  });
+  // 備註與標籤在舊格式各自放得下，合計超過 8 KB
+  const TAGS = ['甲', '乙'.repeat(40)];
+  const SOURCES = {
+    'sync 的舊 key': () => createDevice({ sync: { wishlistRemarks: { 1: LONG }, wishlistTags: { 1: TAGS }, wb_2: { t: ['甲'], n: '二' } } }),
+    'local': () => createDevice({ sync: { ...EMPTY_LEGACY, wb_2: { t: ['甲'], n: '二' } }, local: { wishlistLocalMerged: true, wishlistUnsynced: { 1: { n: LONG, t: TAGS } } } }),
+    '兩處各有一部分（標籤在 sync）': () => createDevice({ sync: { wishlistTags: { 1: TAGS }, wb_2: { t: ['甲'], n: '二' } }, local: { wishlistLocalMerged: true, wishlistUnsynced: { 1: { n: LONG } } } }),
+    '兩處各有一部分（標籤在 local）': () => createDevice({ sync: { wishlistRemarks: { 1: LONG }, wb_2: { t: ['甲'], n: '二' } }, local: { wishlistLocalMerged: true, wishlistUnsynced: { 1: { t: TAGS } } } })
+  };
+
+  test.each(Object.entries(SOURCES))('刪除標籤套用到所有書，重新載入後不變（%s）', async (_name, create) => {
+    const chrome = create();
+    await openPage(chrome).updateBooks(withoutTag);
+    for (let i = 0; i < 2; i++) {
+      const { data } = await openPage(chrome).readBooks();
+      expect(data.wishlistTags).toEqual({ 1: [TAGS[1]] });
+      expect(data.wishlistRemarks).toEqual({ 1: LONG, 2: '二' });
+      await openPage(chrome).updateBooks();
+    }
+  });
+
+  test.each(Object.entries(SOURCES))('任一寫入失敗時，備註都不會消失（%s）', async (_name, create) => {
+    for (let failAt = 1; failAt <= 6; failAt++) {
+      const chrome = create();
+      const page = openPage(chrome, { beforeWrite: (order) => { if (order === failAt) throw new Error('fail'); } });
+      await page.updateBooks((data) => ({ books: { ...withoutTag(data).books, 2: null } })).catch(() => {});
+      const { data } = await openPage(chrome).readBooks();
+      expect(data.wishlistRemarks[1]).toBe(LONG);
+      expect(data.wishlistTags[1]).toContain(TAGS[1]);
+    }
+  });
+
+  test('修改後放得下時立即搬移；加長備註則拒絕且不更動資料', async () => {
+    const chrome = SOURCES['sync 的舊 key']();
+    await openPage(chrome).updateBooks();
+    const before = await readAll(chrome);
+    await expect(openPage(chrome).updateBooks(setNote(1, `${LONG}x`))).rejects.toMatchObject({ reason: 'item' });
+    expect(await readAll(chrome)).toEqual(before);
+
+    await openPage(chrome).updateBooks(() => ({ books: { 1: { t: [] } } }));
+    expect((await readAll(chrome)).sync).toEqual({ ...EMPTY_LEGACY, wb_1: { n: LONG }, wb_2: { t: ['甲'], n: '二' } });
+  });
+
+  test('刪除仍在舊 key 的書，或騰出空間並加長其備註後，舊內容不會併回', async () => {
+    const chrome = SOURCES['sync 的舊 key']();
+    await openPage(chrome).updateBooks(() => ({ books: { 1: null } }));
+    expect(await remarksOf(chrome)).toEqual({ 2: '二' });
+
+    const full = createDevice({
+      sync: { ...EMPTY_LEGACY, wishlistRemarks: { 1: '一' }, ...range(490, i => [`wb_${id15(i)}`, { n: 'a' }]) }
+    });
+    await openPage(full).updateBooks(() => ({ books: { [id15(0)]: null, 1: { n: '全新的備註' } } }));
+    expect((await remarksOf(full))[1]).toBe('全新的備註');
+  });
+
+  test('標籤改成較長的名稱時，放不下的書也一併修改', async () => {
+    const chrome = SOURCES.local();
+    await openPage(chrome).updateBooks(() => ({ books: { 1: { t: ['甲改名', TAGS[1]] }, 2: { t: ['甲改名'] } } }));
+    const { data } = await openPage(chrome).readBooks();
+    expect(data.wishlistTags).toEqual({ 1: ['甲改名', TAGS[1]], 2: ['甲改名'] });
+    expect(data.wishlistRemarks[1]).toBe(LONG);
+  });
+
+  test('超過 490 本而未搬移的書，可縮短備註與刪除標籤', async () => {
+    const chrome = createDevice({
+      sync: { ...EMPTY_LEGACY, ...range(490, i => [`wb_${id15(i)}`, { n: 'a' }]) },
+      local: { wishlistLocalMerged: true, wishlistUnsynced: { 1: { n: '較長的備註', t: ['甲'] } } }
+    });
+    await openPage(chrome).updateBooks(() => ({ books: { 1: { n: '短', t: null } } }));
+    const { data } = await openPage(chrome).readBooks();
+    expect([data.wishlistRemarks[1], data.wishlistTags]).toEqual(['短', {}]);
+  });
+});
+
+describe('migrateStorage', () => {
+  const AUTHORS = [{ name: '舊作者', note: '', tags: [] }];
+  const failFirst = (failing) => {
+    let failed = false;
+    return { beforeWrite: (_, method) => { if (method === failing && !failed) { failed = true; throw new Error('fail'); } } };
+  };
+
+  test('書籍寫入失敗時仍搬移名單，不提示格式已更新；重試成功後才提示一次', async () => {
+    const chrome = createDevice({
+      sync: { wishlistRemarks: { 1: '備註' } }, local: { localToSyncMigrated: true, authorBlacklist: AUTHORS }
+    });
+    const page = openPage(chrome, failFirst('sync.set'));
+    await expect(page.migrateStorage()).rejects.toThrow('fail');
+    expect((await readAll(chrome)).sync.authorBlacklist).toEqual(AUTHORS);
+    expect(await page.takeMigrationNotice()).toBe(false);
+
+    await openPage(chrome).migrateStorage();
+    expect(await openPage(chrome).takeMigrationNotice()).toBe(true);
+    expect(await openPage(chrome).takeMigrationNotice()).toBe(false);
+    // 之後再併入舊版裝置的內容，不重複提示
+    chrome.storage.sync.applyRemote({ wishlistRemarks: { 2: '舊版新增' } });
+    await openPage(chrome).migrateStorage();
+    expect(await remarksOf(chrome)).toEqual({ 1: '備註', 2: '舊版新增' });
+    expect(await openPage(chrome).takeMigrationNotice()).toBe(false);
+  });
+
+  test('local 的舊備註還沒轉存時不搬移名單，避免被標記為已處理', async () => {
+    const chrome = createDevice({ sync: { wishlistRemarks: {} }, local: { authorBlacklist: AUTHORS, wishlistRemarks: { 1: '備註' } } });
+    await expect(openPage(chrome, failFirst('local.set')).migrateStorage()).rejects.toThrow('fail');
+    expect((await readAll(chrome)).local.localToSyncMigrated).toBeUndefined();
+    await openPage(chrome).migrateStorage();
+    expect(await remarksOf(chrome)).toEqual({ 1: '備註' });
+    expect((await readAll(chrome)).sync.authorBlacklist).toEqual(AUTHORS);
+  });
+
+  test('local 有大量備註時，先為名單保留空間；放不下的書仍可讀取', async () => {
+    const list = (name) => Array.from({ length: 120 }, (_, i) => ({ name: `${name}${i}`, note: '備註', tags: [] }));
+    const lists = { publisherBlacklist: list('甲'), authorBlacklist: list('乙'), authorWhitelist: list('丙') };
+    const remarks = range(480, i => [id15(i), '字'.repeat(66)]);
+    const chrome = createDevice({ local: { ...lists, wishlistRemarks: remarks } });
+    expect(await openPage(chrome).migrateStorage()).toEqual({});
+    const { sync } = await readAll(chrome);
+    expect(sync).toMatchObject(lists);
+    expect(booksIn(sync).length).toBeGreaterThan(300);
+    expect(await remarksOf(chrome)).toEqual(remarks);
   });
 });
