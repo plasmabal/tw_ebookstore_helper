@@ -7,13 +7,6 @@
   "permissions": [
     "storage"
   ],
-  "host_permissions": [
-    "https://readmoo.com/*",
-    "https://reader.readmoo.com/*",
-    "https://new-read.readmoo.com/*",
-    "https://*.books.com.tw/*",
-    "https://*.kobo.com/tw/*"
-  ],
   "options_page": "management.html",
   "action": {
     "default_popup": "popup.html"

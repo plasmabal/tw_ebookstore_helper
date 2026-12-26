@@ -122,6 +122,22 @@ describe('博客來名單標記', () => {
   });
 });
 
+describe('Readmoo 作者頁與出版社頁', () => {
+  const card = (box) => `<div class="${box}"><h4><a class="t">書名</a></h4>
+    <div class="contributor-info"><a class="a">黑作者</a></div><div class="publisher-info"><a class="p">白出版社</a></div></div>`;
+  test.each([
+    ['作者頁', 'contributor', '黑作者', 'gridItem-box'],
+    ['出版社頁', 'publisher', '黑出版社', 'listItem-box']
+  ])('%s：標記大標題與列表中的書籍', async (_name, path, heading, box) => {
+    const page = await openMarked(`https://readmoo.com/${path}/1`, `<h1>${heading}</h1>${card(box)}`);
+    expect(await marks(page, 'h1')).toEqual(BLACK);
+    expect(await marks(page, '.a')).toEqual(BLACK);
+    expect(await marks(page, '.p')).toEqual(WHITE);
+    expect(await marks(page, '.t')).toEqual(TITLE);
+    expect(await marks(page, `.${box}`)).toEqual(BLOCK);
+  });
+});
+
 describe('Kobo 名單標記', () => {
   // 結構取自 2026-12-25 的真實頁面
   test('詳情頁：標記作者與書名，不誤標系列名稱', async () => {

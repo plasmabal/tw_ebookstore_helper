@@ -82,7 +82,7 @@ Step 2–4 完成後：
 3. 撰寫 commit message：
    - 格式：`type: 簡短描述（繁體中文）`
    - 必要時加 body 補充說明
-   - 結尾加 `Co-Authored-By: Claude Sonnet 4.6 <noreply@anthropic.com>`
+   - 結尾加 `Co-Authored-By: MODEL_NAME <noreply@anthropic.com>`（`MODEL_NAME` 替換為執行本 skill 時實際使用的 model）
 4. 執行 commit
 
 ## 各變動類型判斷基準

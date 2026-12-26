@@ -1,10 +1,17 @@
 (function () {
   let enabled = false;
   let original = null;
+  let retryTimer = null;
+  // 約 1 分鐘；沒有閱讀器的 iframe 不會一直輪詢。放棄後仍由 readmoo_reader.js 關閉對話框
+  const MAX_RETRIES = 300;
 
-  function tryOverride() {
+  function tryOverride(retries = 0) {
+    clearTimeout(retryTimer);
     if (!enabled) return;
-    if (!window.MooReaderApp) { setTimeout(tryOverride, 200); return; }
+    if (!window.MooReaderApp) {
+      if (retries < MAX_RETRIES) retryTimer = setTimeout(tryOverride, 200, retries + 1);
+      return;
+    }
     if (!original) {
       original = {
         resetPreviewTimer:   MooReaderApp.resetPreviewTimer,

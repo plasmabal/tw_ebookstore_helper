@@ -1,31 +1,37 @@
 (function() {
+  /** 讀墨各列表頁共用的書籍區塊 */
+  const readmooListBlock = (selector) => ({
+    selector,
+    elements: (b) => ({
+      publishers: Array.from(b.querySelectorAll('.publisher-info a, a[href*="/publisher/"]')),
+      authors: Array.from(b.querySelectorAll('.contributor-info a, .author a, a[href*="/contributor/"]')),
+      title: b.querySelector('h4 a, .title a, [itemprop="name"]')
+    })
+  });
+
   const Sites = [
     {
       name: "Readmoo",
       detect: (host) => host === "readmoo.com",
       getPriceInfo: (doc) => {
         // 限時獨家優惠（不再適用其他優惠）不顯示折扣試算
-        const isExclusive = Array.from(doc.querySelectorAll('.promotion-rule')).some(el => el.innerText.includes('不再適用其他優惠'));
+        const isExclusive = Array.from(doc.querySelectorAll('.promotion-rule')).some(el => el.textContent.includes('不再適用其他優惠'));
         if (isExclusive) return null;
 
         // 偵測領書額度可用性（列表頁無此按鈕，預設 true）
-        const tokenBtn = Array.from(doc.querySelectorAll('button')).find(b => b.innerText.includes('領書額度兌換'));
+        const tokenBtn = Array.from(doc.querySelectorAll('button')).find(b => b.textContent.includes('領書額度兌換'));
         const isTokenApplicable = tokenBtn ? !tokenBtn.disabled : true;
 
         const results = [];
 
         // 一般價格區塊（書籍詳情頁、specialoffer 列表、活動頁延伸閱讀）
         for (const el of doc.querySelectorAll('.price')) {
-          let ebookPrice = null;
-          let isSale = false;
-          const text = el.innerText;
-          if (text.includes('電子書特價')) {
-            const priceElem = el.querySelector('strong[itemprop="price"]') || el.querySelector('strong');
-            if (priceElem) { ebookPrice = parseInt(priceElem.innerText.replace(/[^\d]/g, ''), 10); isSale = true; }
-          } else if ((text.includes('電子書售價') || text.includes('電子書：')) && !el.querySelector('del')) {
-            const priceElem = el.querySelector('strong[itemprop="price"]') || el.querySelector('strong');
-            if (priceElem) { ebookPrice = parseInt(priceElem.innerText.replace(/[^\d]/g, ''), 10); }
-          }
+          const text = el.textContent;
+          const isSale = text.includes('電子書特價');
+          const isRegular = (text.includes('電子書售價') || text.includes('電子書：')) && !el.querySelector('del');
+          if (!isSale && !isRegular) continue;
+          const priceElem = el.querySelector('strong[itemprop="price"]') || el.querySelector('strong');
+          const ebookPrice = priceElem && parseInt(priceElem.textContent.replace(/[^\d]/g, ''), 10);
           if (ebookPrice) results.push({ price: ebookPrice, isSale, container: el, isTokenApplicable });
         }
 
@@ -82,55 +88,21 @@
         // 作者頁模式 (URL 包含 /contributor/)
         if (path.match(/\/contributor\/\d+/)) {
           return {
-            global: {
-              authors: Array.from(doc.querySelectorAll('h1'))
-            },
-            blocks: [
-              {
-                selector: '.listItem-box, .gridItem-box, .rm-ct-listItem .listItem-box',
-                elements: (b) => ({
-                  publishers: Array.from(b.querySelectorAll('.publisher-info a, a[href*="/publisher/"]')),
-                  authors: Array.from(b.querySelectorAll('.contributor-info a, .author a, a[href*="/contributor/"]')),
-                  title: b.querySelector('h4 a, .title a, [itemprop="name"]')
-                })
-              }
-            ]
+            global: { authors: Array.from(doc.querySelectorAll('h1')) },
+            blocks: [readmooListBlock('.listItem-box, .gridItem-box')]
           };
         }
 
-        // 出版社頁模式 (URL 包含 /publisher/)
+        // 出版社頁模式 (URL 包含 /publisher/)；廣泛抓取標題，確保出版社大標題能被標記
         if (path.match(/\/publisher\/\d+/)) {
           return {
-            global: {
-              // 廣泛抓取標題，確保出版社大標題能被打叉
-              publishers: Array.from(doc.querySelectorAll('h1.publisher-name, .publisher-name, .publisher-header h1, h1'))
-            },
-            blocks: [
-              {
-                selector: '.listItem-box, .rm-ct-listItem .listItem-box',
-                elements: (b) => ({
-                  publishers: Array.from(b.querySelectorAll('.publisher-info a, a[href*="/publisher/"]')),
-                  authors: Array.from(b.querySelectorAll('.contributor-info a, .author a, a[href*="/contributor/"]')),
-                  title: b.querySelector('h4 a, .title a, [itemprop="name"]')
-                })
-              }
-            ]
+            global: { publishers: Array.from(doc.querySelectorAll('.publisher-name, h1')) },
+            blocks: [readmooListBlock('.listItem-box')]
           };
         }
 
         // 首頁與其他列表頁
-        return {
-          blocks: [
-            {
-              selector: '.listItem-box, .collection-slide .listItem-box',
-              elements: (b) => ({
-                publishers: Array.from(b.querySelectorAll('.publisher-info a, a[href*="/publisher/"]')),
-                authors: Array.from(b.querySelectorAll('.contributor-info a, .author a, a[href*="/contributor/"], .author a')),
-                title: b.querySelector('h4 a, .title a, .caption h4 a, [itemprop="name"]')
-              })
-            }
-          ]
-        };
+        return { blocks: [readmooListBlock('.listItem-box')] };
       }
     },
     {

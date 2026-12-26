@@ -37,7 +37,7 @@ window.TEH = window.TEH || {};
       const bookId = m ? m[1] : null;
       if (!bookId) return;
 
-      const isAlreadyInWishlist = btn.classList.contains('active') || btn.innerText.includes('已加入');
+      const isAlreadyInWishlist = btn.classList.contains('active') || btn.textContent.includes('已加入');
       if (!isAlreadyInWishlist) {
         window.TEH.storage.clearRemovedMark(bookId);
         setTimeout(() => showRemarkPopover(btn, bookId), 500);
