@@ -1,6 +1,6 @@
 // 執行 run.js 傳來的指令。只接受下列固定指令，不執行任意程式碼。
 // 擴充功能頁面與 --simulate（Node）共用。
-function createAgent(chrome, current, old) {
+function createAgent(chrome, current, old, old052) {
   const { sync, local } = chrome.storage;
   const changes = [];
   chrome.storage.onChanged.addListener((items, area) => {
@@ -14,6 +14,13 @@ function createAgent(chrome, current, old) {
     clearLocal: () => local.clear(),
     // 新版（teh-books.js）
     update: (change) => current.updateBooks(change ? () => change : undefined),
+    // 新版：開啟頁面時的完整搬移（書籍、名單與設定）
+    open: async () => { await current.migrateStorage(); },
+    // 0.5.2：執行該版本的原始程式（見 v052.js）
+    old052Wishlist: (ids) => old052.openWishlist(ids),
+    old052Revisit: (ids) => old052.revisitWishlist(ids),
+    old052Save: (book) => old052.save(book),
+    old052Options: () => old052.openOptions(),
     // 0.6.0：開啟頁面時的搬移，以及整份讀取後寫回單一備註
     oldOpen: async () => { await old.migrateLocalToSync(); },
     oldEdit: ({ id, note }) => old.withSyncLock(async () => {

@@ -19,6 +19,10 @@
 
 第一個情境是連線測試，失敗就會停止。離線以 proxy 設定模擬，不影響其他程式的網路。
 
+只想執行部分情境時加上 `--only=文字`，例如 `node tests/sync/run.js --only=0.5.2`（連線測試一定執行）。
+
+舊版行為：0.6.0 使用該版本的 `teh-sync.js`；0.5.2 沒有獨立的儲存模組，由 `v052.js` 取出 `content.js` 與 `management.js` 的原始程式，只替換畫面函式。
+
 `node tests/sync/run.js --simulate` 不開 Chrome，以簡化的同步模型檢查測試程式本身，修改情境後先執行。
 
 ## 清理

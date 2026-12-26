@@ -2,6 +2,7 @@
 //   node tests/sync/run.js --build      只建立測試用擴充功能
 //   node tests/sync/run.js --open       建立測試用擴充功能，並開啟兩個獨立的 Chrome
 //   node tests/sync/run.js              等兩邊連線後依序執行所有情境
+//   node tests/sync/run.js --only=0.5.2 只執行名稱包含該文字的情境（連線測試一定執行）
 //   node tests/sync/run.js --simulate   不開 Chrome，以簡化的同步模型檢查測試程式本身
 const fs = require('fs');
 const http = require('http');
@@ -9,13 +10,16 @@ const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
 const { execFileSync, spawn } = require('child_process');
-const scenarios = require('./scenarios');
+const allScenarios = require('./scenarios');
+const { buildOld052 } = require('./v052');
 
 const ROOT = path.resolve(__dirname, '../..');
 const TARGET = path.join(os.homedir(), 'ChromeExtensions/teh-synctest');
 const EXTENSION = path.join(TARGET, 'extension');
 const PORT = 47831;
 const OLD_VERSION = 'v0.6.0';
+const only = process.argv.find(arg => arg.startsWith('--only='))?.slice('--only='.length);
+const scenarios = allScenarios.filter(([name], i) => i === 0 || !only || name.includes(only));
 const sleep = (ms) => new Promise(resolve => setTimeout(resolve, ms));
 
 function build() {
@@ -25,6 +29,7 @@ function build() {
   ['teh-constants.js', 'teh-sync.js', 'teh-books.js'].forEach(file => fs.copyFileSync(path.join(ROOT, file), path.join(EXTENSION, file)));
   ['teh-constants.js', 'teh-sync.js'].forEach(file => fs.writeFileSync(path.join(EXTENSION, 'old', file),
     execFileSync('git', ['show', `${OLD_VERSION}:${file}`], { cwd: ROOT })));
+  fs.writeFileSync(path.join(EXTENSION, 'old', 'v052.js'), buildOld052());
   const config = path.join(EXTENSION, 'config.js');
   if (!fs.existsSync(config)) fs.writeFileSync(config, `window.TEST_CONFIG = ${JSON.stringify({ port: PORT, token: crypto.randomUUID() })};\n`);
 }
@@ -81,10 +86,11 @@ function simulate() {
     const window = {};
     const locks = { request: (_name, task) => task() };
     new Function('window', 'chrome', 'navigator', oldSource)(window, chrome, { locks });
+    new Function('window', buildOld052())(window);
     const device = { chrome, known: new Map(), isOffline: false };
     const clear = async (area) => area.remove(Object.keys(await area.get(null)));
     device.agent = {
-      ...createAgent(chrome, openPage(chrome), window.TEH),
+      ...createAgent(chrome, openPage(chrome), window.TEH, window.createOld052(chrome)),
       clear: async () => { await clear(chrome.storage.sync); await clear(chrome.storage.local); },
       offline: async (value) => { device.isOffline = value; }
     };

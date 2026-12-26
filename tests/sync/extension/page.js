@@ -9,7 +9,7 @@ async function start() {
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     return response.json();
   };
-  const agent = createAgent(chrome, window.TEH, document.getElementById('old').contentWindow.TEH);
+  const agent = createAgent(chrome, window.TEH, document.getElementById('old').contentWindow.TEH, window.createOld052(chrome));
   for (;;) {
     try {
       const command = await request('next', {});
