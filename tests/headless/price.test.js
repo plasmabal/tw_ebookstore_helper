@@ -100,6 +100,26 @@ describe('Readmoo 價格試算', () => {
     expect((await textsOf(page, '.teh-price-dropdown li'))[0]).toBe('75折: 149 (最佳)');
   });
 
+  // 結構取自 2026-12-26 的真實活動頁；首頁的書籍卡片也是相同寫法
+  const card = `<li class="listItem-box"><h4><a>書名</a></h4><div class="price-info">
+    <span class="bg-danger">85折</span><span class="price our-price">電子書 NT$ <strong>259</strong></span></div></li>`;
+
+  test('活動頁書籍列表：標籤放在價格之後，頁面變動後不重複', async () => {
+    const page = await openSite({ url: 'https://readmoo.com/campaign/2026/12/x/index', html: `<ul>${card}</ul>` });
+    await page.waitForSelector('.price-info > .price + .teh-best-price-hint', { timeout: 5000 });
+    await countRemovals(page);
+    await page.evaluate(() => document.body.appendChild(document.createElement('div')));
+    await settle();
+    expect(await textsOf(page, '.teh-best-price-hint')).toEqual(['↳ 75折: 194']);
+    expect(await page.evaluate(() => window.removals)).toBe(0);
+  });
+
+  test('首頁的書籍卡片不顯示試算', async () => {
+    const page = await openSite({ url: 'https://readmoo.com/', html: `<ul>${card}</ul>` });
+    await settle();
+    expect(await page.$('.teh-best-price-hint')).toBeNull();
+  });
+
   test('待購清單：書籍改為停止銷售時移除提示，其他書不受影響', async () => {
     const page = await openSite({ url: 'https://readmoo.com/checkout/cart#wishlist', fixture: 'wishlist_prices.html' });
     await waitUntil(async () => (await page.$$('.teh-best-price-hint')).length === 2, '提示未顯示');

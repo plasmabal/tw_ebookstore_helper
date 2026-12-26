@@ -25,14 +25,19 @@
         const results = [];
 
         // 一般價格區塊（書籍詳情頁、specialoffer 列表、活動頁延伸閱讀）
+        const isCampaign = window.location.pathname.startsWith('/campaign/');
         for (const el of doc.querySelectorAll('.price')) {
           const text = el.textContent;
           const isSale = text.includes('電子書特價');
           const isRegular = (text.includes('電子書售價') || text.includes('電子書：')) && !el.querySelector('del');
-          if (!isSale && !isRegular) continue;
+          // 活動頁的書籍列表只寫「電子書 NT$ 259」，即目前售價。首頁等其他列表也是這種寫法，刻意不顯示試算
+          const isCampaignList = isCampaign && /電子書\s*NT\$/.test(text) && !!el.closest('.listItem-box');
+          if (!isSale && !isRegular && !isCampaignList) continue;
           const priceElem = el.querySelector('strong[itemprop="price"]') || el.querySelector('strong');
           const ebookPrice = priceElem && parseInt(priceElem.textContent.replace(/[^\d]/g, ''), 10);
-          if (ebookPrice) results.push({ price: ebookPrice, isSale, container: el, isTokenApplicable });
+          // 活動頁的標籤放在 .price-info：放在價格內會把價格擠到折扣徽章的下一行
+          const container = (isCampaignList && el.closest('.price-info')) || el;
+          if (ebookPrice) results.push({ price: ebookPrice, isSale, container, isTokenApplicable });
         }
 
         // 活動頁大張宣傳卡片（.panel-body 內的 DIV 含「電子書售價」文字節點，價格為純文字節點）

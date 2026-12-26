@@ -55,10 +55,11 @@
 偵測以下任一格式的價格區塊，且未已注入過（`.teh-price-helper-container` 或 `.teh-best-price-hint` 不存在）：
 
 - `.price` 元素，innerText 含 `電子書售價`、`電子書特價` 或 `電子書：`，且內有 `<strong>` 價格
+- 活動頁（`/campaign/*`）的 `.listItem-box` 內，`.price` 文字為 `電子書 NT$ N`（目前售價）。首頁等其他列表也是這種寫法，**刻意不顯示**試算
 - 活動頁：`.panel-body > DIV`，含「電子書售價」文字節點，價格為純數字文字節點
 - 待購清單：`li.cart-list-item` 下的 `.item-price`（以 `aria-label="單價NNN元"` 取價格）；含 `span.text-attention` 且文字為「停止銷售」的書籍略過不注入
 
-注入位置：價格容器內（`info.container`）。
+注入位置：價格容器內（`info.container`）；活動頁書籍列表為外層的 `.price-info`，避免價格被擠到折扣徽章的下一行。
 
 **呈現判斷**：若 `info.container` 位於 `.listItem-box` 或 `.cart-list-item` 內，顯示輕量標籤；否則顯示完整下拉選單。
 
