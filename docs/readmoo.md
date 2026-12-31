@@ -43,3 +43,23 @@
 *   **黑名單管理頁面 (Options)**:
     *   URL: 在 Chrome 擴充功能管理介面點擊「選項」或點擊 popup 齒輪。
     *   驗證重點：確認輸入框 Enter 鍵有效；確認新增/刪除操作能立即反映到已開啟的網頁分頁中。
+
+## 5. AI 生成標記（2026-12-31 調查，未實作）
+**需求**：在書籍列表的封面左下角，為「主要由 AI 生成」的書加上紅底白字的「AI生成」。
+
+**結論**：列表頁與 API 都沒有這項資訊，只能逐本抓取書籍頁 HTML，代價過高，因此不做。
+
+*   **標記來源**：書籍頁 HTML 的 `#ai-generation-disclosure`，值在 `data-level`，由伺服器寫入；畫面文字由 `w-book-detail.bundle.js` 產生。
+
+    | `data-level` | 顯示文字 |
+    |---|---|
+    | `none` | 無 AI 生成 |
+    | `assisted` | 人類創作，AI 輔助 |
+    | `generated` | 主要由 AI 生成 |
+
+*   **舊書也有標記**：2012、2015 年上架的書為 `none`，當時尚無生成式 AI，視為正確即可。
+*   **沒有這項資訊的地方**：首頁、搜尋頁、出版社頁的 HTML，以及書籍頁、搜尋頁、出版社頁載入時呼叫的讀墨 API（含 `/api/product/overview`、`/api/search/aggregations/`）。分類頁與作者頁未能確認（見下）。
+*   **逐本抓取的代價**：每本壓縮後約 80 KB、1～2 秒，首頁約有 200 本。標記位於 HTML 後段（約 94% 處），提早中斷也省不了流量。
+*   **防機器人機制**：以 `fetch` 抓取分類頁時回應 `202` 空內容，標頭為 `x-amzn-waf-action: challenge`；作者頁也回應 `202` 空內容。
+
+**何時重新評估**：讀墨在列表頁顯示標記、在 `.listItem-box` 內加上對應屬性，或 API 開始提供時。檢查方式為在列表頁搜尋 `ai-generation`、`data-level`、`AI 生成`，並檢查 API 回應的欄位。列表中每本書的書號在 `a.product-link` 的 `data-readmoo-id`，封面容器為 `.thumbnail`（`position: relative`，右下角已有 `.rendition` 圖示）。
