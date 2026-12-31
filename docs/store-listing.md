@@ -3,7 +3,7 @@
 - 適用版本：**0.7.0**。隨該版本送審時才更新商店後台；0.6.0 上架期間請維持原本的說明。
 - 商店說明欄不支援 Markdown，請複製下方區塊內的純文字。
 - 功能異動時，與 `docs/FEATURES.md`、`README.md` 一併更新。
-- 0.7.0 移除了 `host_permissions`，送審時檢查後台「隱私權慣例」是否有不再需要的權限說明。
+- 後台「隱私權」頁的欄位見文末，權限、儲存方式或支援網站異動時一併更新。
 - 「0.7.0 更新提醒」一段在多數使用者更新後（下一版）即可移除。
 
 ```text
@@ -97,3 +97,36 @@ Taiwan Ebookstore Helper（台灣電子書商小幫手）
 
 本擴充功能為個人開發的非官方工具，與 Readmoo 讀墨、博客來、Kobo 無任何隸屬或合作關係。
 ```
+
+## 後台「隱私權」頁
+
+### 單一用途說明
+
+```text
+A shopping assistant for Taiwanese ebookstores that provides price calculation optimization, content filtering based on user preferences, and wishlist management tools.
+
+這是一個專為台灣電子書商店打造的購物輔助工具，旨在提供價格試算優化、根據使用者偏好的內容過濾（黑白名單），以及待購清單的備註管理功能。
+```
+
+### 要求 storage 的理由
+
+```text
+本擴充功能需要 storage 權限，用於儲存使用者自訂的作者與出版社黑名單／優良名單（含別名、備註與標籤）、待購清單的備註與標籤，以及功能設定。資料儲存於 chrome.storage.sync，若使用者已開啟 Chrome 同步，會由 Chrome 在同一帳號的裝置間同步；chrome.storage.local 僅用於舊版資料搬移與暫存無法同步的資料。開發者不會收到這些資料，本擴充功能也不會將資料傳送至其他伺服器。
+```
+
+### 要求網站存取權限的理由
+
+移除 `host_permissions` 後仍須填寫，因為 `content_scripts` 的比對模式也算網站存取權限。
+
+```text
+本擴充功能僅在支援的電子書網站上執行：Readmoo 讀墨（含線上閱讀器）、博客來與 Kobo 台灣。需要讀取頁面上的書名、作者、出版社與價格，並在頁面上顯示以下內容：
+1. 標記符合使用者黑名單或優良名單的作者、出版社與書籍，並可在書籍頁直接管理名單（三個網站）。
+2. 顯示購書優惠試算，以及待購清單的備註與標籤（Readmoo）。
+3. 依使用者設定，自動關閉線上閱讀器試讀時的提示對話框（Readmoo，預設關閉）。
+頁面內容僅在使用者的瀏覽器中處理，不會傳送至其他伺服器。
+```
+
+### 其他欄位
+
+- **資料使用情形**：資料類型皆不勾選（開發者不會收到任何資料），三項保證皆勾選。
+- **隱私權政策**：留空。[官方 FAQ](https://developer.chrome.com/docs/webstore/program-policies/user-data-faq) 提到只使用 Chrome Storage Sync 的擴充功能也須附上，若審核要求補件，再新增政策頁並填入網址。
